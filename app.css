@@ -274,3 +274,12 @@ label.f.bar-anteil .in { width: 110px; }
 .seg.seiten { margin-bottom: 8px; flex-wrap: wrap; }
 td small { font-size: 10px; margin-left: 1px; vertical-align: top; }
 .btn[hidden], .chips [hidden] { display: none !important; }
+/* Rechnung Schulung: Termine und Reisestrecken als Zeilen */
+.voll { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.voll > .btn { align-self: flex-start; }
+.f-titel { font-size: 12px; font-weight: 600; color: var(--ink2); }
+.f-titel .hint { font-weight: 400; color: var(--mut); }
+.re-zeile { display: grid; gap: 8px; align-items: center; }
+.re-zeile.t { grid-template-columns: minmax(104px, 130px) minmax(0, 1fr) 40px; }
+.re-zeile.k { grid-template-columns: minmax(0, 1fr) 84px 40px; }
+.re-zeile .btn { padding: 0; min-width: 40px; }
