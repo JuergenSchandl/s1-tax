@@ -343,6 +343,18 @@
     if (window.PDFLib) return Promise.resolve();
     return new Promise(function (res, rej) { var s = document.createElement('script'); s.src = 'js/lib/pdf-lib.min.js'; s.onload = res; s.onerror = function () { rej(new Error('PDF-Baustein konnte nicht geladen werden.')); }; document.head.appendChild(s); });
   }
+  /* Speicherpfad: nur Buchstaben ohne Umlaut, Ziffern, Punkt und Strich (der Speicher lehnt „ÖGK“ ab) */
+  function ablagePfad(a) {
+    var k = String(a.kunde || 'Kunde').replace(/Ä/g, 'Ae').replace(/Ö/g, 'Oe').replace(/Ü/g, 'Ue').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'Kunde';
+    return a.jahr + '/Re_' + String(a.nr).replace(/[^0-9A-Za-z]+/g, '-') + '_' + k + '_' + Date.now().toString(36) + '.pdf';
+  }
+  function pdfAblegen(a) {
+    return pdfBauen(a).then(function (blob) {
+      var path = ablagePfad(a);
+      return APP.hochladen('rechnungen', path, blob, 'application/pdf').then(function () { return APP.upd('ausgang', { id: a.id }, { datei: path }); }).then(function () { return blob; });
+    });
+  }
   function pdfBauen(a) {
     var f = D.einst.firma || {};
     return Promise.all([pdfLib(), logo()]).then(function (r) {
@@ -366,9 +378,10 @@
         return speichernEntwurf(st, d).then(function (a) {
           return APP.rpc('rechnung_ausstellen', { p_id: a.id }).then(function () { return APP.sb.from('ausgang').select('*').eq('id', a.id).single(); }).then(function (r) { if (r.error) throw r.error; APP.merge('ausgang', [r.data]); return r.data; });
         }).then(function (a) {
-          return pdfBauen(a).then(function (blob) {
-            var path = a.jahr + '/Re_' + String(a.nr).replace('/', '-') + '_' + a.kunde.replace(/[^\wÄÖÜäöüß.-]+/g, '-') + '_' + Date.now().toString(36) + '.pdf';
-            return APP.hochladen('rechnungen', path, blob, 'application/pdf').then(function () { return APP.upd('ausgang', { id: a.id }, { datei: path }); }).then(function () { return { a: a, blob: blob }; });
+          /* Die Nummer ist jetzt vergeben. Klappt das Ablegen des PDFs nicht, bleibt die Rechnung gültig: Knopf „PDF erstellen“ in der Rechnung */
+          return pdfAblegen(a).then(function (blob) { return { a: a, blob: blob }; }, function (err) {
+            S.re = null; APP.go('rechnung/' + a.id);
+            throw new Error('Rechnung ' + a.nr + ' ist ausgestellt, nur das PDF wurde nicht abgelegt (' + ((err && err.message) || err) + '). Bitte in der Rechnung „PDF erstellen“ tippen.');
           });
         }).then(function (x) {
           S.re = null; APP.ok('Rechnung ' + x.a.nr + ' ausgestellt.');
@@ -390,10 +403,10 @@
       (pos ? '<div class="list">' + pos + '</div>' : '') + (a.zeitraum ? '<div class="s">Zeitraum: ' + h(a.zeitraum) + '</div>' : '') +
       (bk ? '<div class="note ok">Zahlung eingelangt am ' + L.datum(bk.datum) + ': ' + L.eur(bk.betrag) + '</div>' : a.bezahlt_betrag !== null && a.bezahlt_betrag !== undefined && !a.bezahlt_am ? '<div class="note">Laut deiner Liste bezahlt; der Kontoauszug bestätigt es, sobald er eingelesen ist.</div>' : '') +
       (a.notiz ? '<div class="note">' + h(a.notiz) + '</div>' : '') +
-      '<div class="chips">' + (a.datei ? '<button type="button" class="btn" data-act="re-pdf" data-id="' + a.id + '">PDF öffnen</button><button type="button" class="btn pri" data-act="re-senden" data-id="' + a.id + '">Senden</button>' : '<button type="button" class="btn" data-act="re-pdf-hoch" data-id="' + a.id + '">PDF hinzufügen</button>') +
+      '<div class="chips">' + (a.datei ? '<button type="button" class="btn" data-act="re-pdf" data-id="' + a.id + '">PDF öffnen</button><button type="button" class="btn pri" data-act="re-senden" data-id="' + a.id + '">Senden</button>' : (ausApp(a) ? '<button type="button" class="btn pri" data-act="re-pdf-neu" data-id="' + a.id + '">PDF erstellen</button>' : '') + '<button type="button" class="btn" data-act="re-pdf-hoch" data-id="' + a.id + '">PDF hinzufügen</button>') +
       (L.offen(a) ? '<button type="button" class="btn" data-act="re-bezahlt" data-id="' + a.id + '">Bezahlt eintragen</button><button type="button" class="btn' + (L.tageBis(L.faelligAm(a)) < 0 ? ' blue' : '') + '" data-act="re-erinnern" data-id="' + a.id + '">Zahlungserinnerung</button>' : '') +
       (!a.storniert ? '<button type="button" class="btn danger" data-act="re-storno" data-id="' + a.id + '">Stornieren</button>' : '') + '<button type="button" class="btn ghost" data-act="re-notiz" data-id="' + a.id + '">Notiz</button></div>' +
-      '</div></div><div class="narrow"><div id="re-pdf-box" class="card" style="padding:8px">' + (a.datei ? '<span class="spin"></span>' : '<div class="empty">Kein PDF in der App. Bei älteren Rechnungen liegt es in deinem Ordner; du kannst es mit „PDF hinzufügen“ ablegen.</div>') + '</div></div></div>';
+      '</div></div><div class="narrow"><div id="re-pdf-box" class="card" style="padding:8px">' + (a.datei ? '<span class="spin"></span>' : ausApp(a) ? '<div class="empty">Das PDF ist noch nicht abgelegt. „PDF erstellen“ macht es aus den gespeicherten Angaben der Rechnung.</div>' : '<div class="empty">Kein PDF in der App. Bei älteren Rechnungen liegt es in deinem Ordner; du kannst es mit „PDF hinzufügen“ ablegen.</div>') + '</div></div></div>';
   }
   APP.V.rechnung.after = function (arg) {
     var a = D.ausgang.find(function (x) { return x.id === String(arg).split('/')[0]; });
@@ -401,12 +414,18 @@
     APP.dateiUrl('rechnungen', a.datei).then(function (u) { var b = document.getElementById('re-pdf-box'); if (b) b.innerHTML = '<iframe class="vorschau-datei" style="height:640px" src="' + h(u) + '#view=FitH" title="Rechnung ' + h(a.nr) + '"></iframe>'; });
   };
   function ausId(el) { return D.ausgang.find(function (x) { return x.id === el.dataset.id; }); }
+  /* in der App geschrieben (nicht aus der alten Liste übernommen) → PDF lässt sich aus den Angaben erstellen */
+  function ausApp(a) { return a.quelle === 'app' && !a.storniert && Array.isArray(a.positionen) && a.positionen.length > 0 && !!(a.empfaenger && a.empfaenger.name1); }
+  APP.A['re-pdf-neu'] = function (el) {
+    var a = ausId(el); if (!a || a.datei) return;
+    APP.lauf(el, function () { return pdfAblegen(a).then(function (blob) { APP.ok('PDF für ' + a.nr + ' abgelegt.'); APP.render(); setTimeout(function () { sendenDialog(D.ausgang.find(function (y) { return y.id === a.id; }), blob); }, 200); }); });
+  };
   APP.A['re-pdf'] = function (el) { APP.oeffnen('rechnungen', ausId(el).datei); };
   APP.A['re-pdf-hoch'] = function (el) {
     var a = ausId(el), i = document.createElement('input'); i.type = 'file'; i.accept = 'application/pdf';
     i.onchange = function () {
       if (!i.files.length) return;
-      var path = a.jahr + '/Re_' + String(a.nr).replace('/', '-') + '_' + a.kunde.replace(/[^\wÄÖÜäöüß.-]+/g, '-') + '_' + Date.now().toString(36) + '.pdf';
+      var path = ablagePfad(a);
       APP.hochladen('rechnungen', path, i.files[0], 'application/pdf').then(function () { return APP.upd('ausgang', { id: a.id }, { datei: path }); }).then(function () { APP.ok('PDF abgelegt.'); APP.render(); }).catch(APP.fehler);
     };
     i.click();
