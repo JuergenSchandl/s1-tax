@@ -22,6 +22,25 @@
     if (a.indexOf('ausland') >= 0) return '<span class="chip" title="ausländische Steuer, keine Vorsteuer">Ausl.</span>';
     return g.ust ? L.fmt(g.ust) : '–';
   }
+  /* Kartenzahlung in den letzten Tagen vor dem Ende des Kontoauszugs: bezahlt, nur noch nicht abgebucht
+     (N26 bucht erst, wenn das Geschäft abrechnet – meist 1–3 Tage später). Liefert null oder { kurz, lang, monat }. */
+  APP.kartenNachlauf = function (g) {
+    var bis = L.bankBis(D);
+    if (!bis || !g || !g.datum || g.datum > bis || L.tageBis(bis, g.datum) > 7) return null;
+    var rows = g.rows || [g], f = rows.filter(function (b) { return !b.storniert; })[0] || rows[0];
+    var za = f.lesung && f.lesung.ki && f.lesung.ki.zahlungsart;
+    if (!(za === 'karte' || (!za && f.quelle === 'scan'))) return null;
+    var n = L.monatPlus(+bis.slice(0, 4), +bis.slice(5, 7), 1);
+    return { monat: L.MONATE[n.monat], kurz: 'Abbuchung folgt', lang: 'Kartenzahlung vom ' + L.datumKurz(g.datum) + ', Abbuchung kommt mit dem ' + L.MONATE[n.monat] + '-Auszug' };
+  };
+  /* „noch nicht bezahlt“ als HTML-Text für Hinweise: Kartenzahlungen kurz vor Auszugsende getrennt erklärt */
+  APP.wartetText = function (gruppen) {
+    var karte = [], offen = [], out = [];
+    gruppen.forEach(function (g) { var kn = APP.kartenNachlauf(g); (kn ? karte : offen).push({ g: g, kn: kn }); });
+    if (offen.length) out.push(offen.map(function (x) { return h(x.g.lieferant || 'Rechnung') + ' ' + L.eur(x.g.brutto); }).join(', ') + ': noch nicht bezahlt, zählt erst im Monat der Zahlung.');
+    karte.forEach(function (x) { out.push(h(x.g.lieferant || 'Beleg') + ' ' + L.eur(x.g.brutto) + ': ' + h(x.kn.lang) + ', zählt im ' + x.kn.monat + '.'); });
+    return out;
+  };
   function statusChip(g) {
     if (g.storniert) return '<span class="chip">storniert</span>';
     if (!g.bestaetigt) return '<span class="chip yel">bitte prüfen</span>';
@@ -30,7 +49,7 @@
     if (g.privat) return '<span class="chip">davon privat ' + L.fmt(g.privat) + '</span>';
     var sc = L.sicherheit(D, g);
     if (sc.stufe === 'bad') return '<span class="chip bad" title="' + h(sc.zeilen.filter(function (z) { return z.a === 'bad'; }).map(function (z) { return z.t; }).join(' ')) + '">' + (sc.bank && sc.bank.stufe === 'diff' ? 'Bank ' + (sc.bank.diff > 0 ? '+' : '−') + L.fmt(Math.abs(sc.bank.diff)) : 'Betrag prüfen') + '</span>';
-    if (L.wartend(D)[g.gruppe]) return '<span class="chip yel" title="Zählt erst im Monat der Zahlung">noch nicht bezahlt</span>';
+    if (L.wartend(D)[g.gruppe]) { var kn = APP.kartenNachlauf(g); return kn ? '<span class="chip yel" title="' + h(kn.lang) + '">' + kn.kurz + '</span>' : '<span class="chip yel" title="Zählt erst im Monat der Zahlung">noch nicht bezahlt</span>'; }
     if (sc.stufe === 'warn') return '<span class="chip warn" title="' + h(sc.zeilen.filter(function (z) { return z.a === 'warn'; }).map(function (z) { return z.t; }).join(' ')) + '">Betrag prüfen</span>';
     return '';
   }
@@ -486,7 +505,7 @@
       (!g.storniert ? bewirtungBlock(g, rows) : '') +
       '<div class="cols"><div class="narrow" style="flex-basis:340px">' + (neu ? '<div class="note">Für Belege ohne Datei, z. B. wenn der Kontoauszug als Beleg reicht. Foto oder PDF kannst du danach hinzufügen.</div>' : dateiVorschau(g)) +
       (!neu && L.barAnteil(g) ? '<div class="note blue" style="margin-top:8px"><b>' + L.eur(L.barAnteil(g)) + ' bar angezahlt</b>, ' + L.eur(L.bankSoll(g)) + ' über das Konto.</div>' : '') +
-      (bk ? '<div class="note ok" style="margin-top:8px">Mit dem Konto verbunden: ' + L.datum(bk.datum) + ' · ' + h(bk.name) + ' · ' + L.eur(bk.betrag) + '</div>' : (!neu && g.zahlung === 'bank' ? (L.wartend(D)[g.gruppe] ? '<div class="note yel" style="margin-top:8px"><b>Noch nicht bezahlt</b> (Kontoauszug bis ' + L.datum(L.bankBis(D)) + '). Die Rechnung zählt erst im Monat der Zahlung, für Vorsteuer und Ausgabe. Beim Monatsabschluss kommt sie in den nächsten Monat, die Zahlung ordnet die App dann selbst zu.</div>' : '<div class="note" style="margin-top:8px">Noch keiner Bankbuchung zugeordnet. Zahlst du später, kommt die Rechnung automatisch in den Monat der Zahlung.</div>') : '')) +
+      (bk ? '<div class="note ok" style="margin-top:8px">Mit dem Konto verbunden: ' + L.datum(bk.datum) + ' · ' + h(bk.name) + ' · ' + L.eur(bk.betrag) + '</div>' : (!neu && g.zahlung === 'bank' ? (L.wartend(D)[g.gruppe] && APP.kartenNachlauf(g) ? '<div class="note yel" style="margin-top:8px"><b>' + h(APP.kartenNachlauf(g).lang) + '.</b> Im Kontoauszug bis ' + L.datum(L.bankBis(D)) + ' ist sie noch nicht abgebucht – N26 bucht erst, wenn das Geschäft abrechnet. Der Beleg zählt im Monat der Abbuchung (' + APP.kartenNachlauf(g).monat + '), kommt beim Monatsabschluss dorthin und wird mit dem nächsten Auszug automatisch zugeordnet.</div>' : L.wartend(D)[g.gruppe] ? '<div class="note yel" style="margin-top:8px"><b>Noch nicht bezahlt</b> (Kontoauszug bis ' + L.datum(L.bankBis(D)) + '). Die Rechnung zählt erst im Monat der Zahlung, für Vorsteuer und Ausgabe. Beim Monatsabschluss kommt sie in den nächsten Monat, die Zahlung ordnet die App dann selbst zu.</div>' : '<div class="note" style="margin-top:8px">Noch keiner Bankbuchung zugeordnet. Zahlst du später, kommt die Rechnung automatisch in den Monat der Zahlung.</div>') : '')) +
       '</div><div class="wide" style="display:flex;flex-direction:column;gap:12px" id="beleg-form">' +
       '<div class="grid">' +
       '<label class="f">Datum<input class="in" name="datum" placeholder="TT.MM.JJJJ" value="' + h(L.datum(g.datum)) + '" ' + (neu ? 'autofocus' : '') + '></label>' +
@@ -965,7 +984,9 @@
     if (neu) warn.push(neu + ' Beleg(e) noch nicht bestätigt');
     if (bank) warn.push(bank + ' Bankbuchung(en) ohne Beleg');
     if (!ohneNr && !warten.length) { APP.toast('Alle Belege in ' + L.MONATE[m] + ' haben schon eine Nummer.'); return; }
-    var wtText = warten.length ? '<br><br><b>Noch nicht bezahlt:</b> ' + warten.map(function (g) { return h(g.lieferant || 'Rechnung') + ' ' + L.eur(g.brutto); }).join(', ') + '. ' + (warten.length === 1 ? 'Sie kommt' : 'Sie kommen') + ' in den Monat der Zahlung (vorerst ' + L.MONATE[nm] + ') und bekommt dort die Nummer.' : '';
+    var wtKarte = warten.filter(function (g) { return APP.kartenNachlauf(g); }), wtOffen = warten.filter(function (g) { return !APP.kartenNachlauf(g); });
+    var wtText = (wtOffen.length ? '<br><br><b>Noch nicht bezahlt:</b> ' + wtOffen.map(function (g) { return h(g.lieferant || 'Rechnung') + ' ' + L.eur(g.brutto); }).join(', ') + '. ' + (wtOffen.length === 1 ? 'Sie kommt' : 'Sie kommen') + ' in den Monat der Zahlung (vorerst ' + L.MONATE[nm] + ') und ' + (wtOffen.length === 1 ? 'bekommt' : 'bekommen') + ' dort die Nummer.' : '') +
+      (wtKarte.length ? '<br><br><b>Kartenzahlung, Abbuchung folgt:</b> ' + wtKarte.map(function (g) { return h(g.lieferant || 'Beleg') + ' ' + L.eur(g.brutto) + ' (' + L.datumKurz(g.datum) + ')'; }).join(', ') + '. ' + (wtKarte.length === 1 ? 'Kommt' : 'Kommen') + ' in den ' + L.MONATE[nm] + ' und ' + (wtKarte.length === 1 ? 'wird' : 'werden') + ' mit dem Auszug automatisch zugeordnet.' : '');
     APP.bestaetigen((ohneNr ? ohneNr + ' Beleg(e) bekommen jetzt fortlaufende Nummern (zuerst nach Kontoauszug, dann Barbelege).' : 'Alle bezahlten Belege haben schon eine Nummer.') + wtText + (warn.length ? '<br><br><b>Noch offen:</b> ' + warn.join(', ') + '. Du kannst trotzdem abschließen; Nachträge bekommen später die nächste freie Nummer.' : ''), 'Abschließen').then(function (ok) {
       if (!ok) return;
       return APP.lauf(el, function () {
