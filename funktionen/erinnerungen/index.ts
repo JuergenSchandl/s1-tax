@@ -13,7 +13,7 @@ import "./logic.js";
 // Rechenlogik: genau dieselbe Datei wie in der App (js/logic.js), fest auf einen Stand im Repo gebunden
 // und per Prüfsumme gesichert. Nach jeder Änderung an js/logic.js hier Stand und Prüfsumme nachziehen.
 // Klappt das Laden nicht, bleibt nur der alte Auszug (logic.js hier) – dann keine Erinnerungen mit Beträgen.
-const LOGIK = { commit: "4274e32dacc389ef9efdc583b876094742ba8417", sha256: "2939390ad2764b6631df0fa9c05fc55281cea58c7324f8aeb1ba5ff3712ae129" };
+const LOGIK = { commit: "e89f297a80b7bfa1297307a95cb35d28ad92fc89", sha256: "36fb90440de15982de52405d7ef87b4f41c02408a6244d1aa01f0ea872e8bd10" };
 // deno-lint-ignore no-explicit-any
 const G = globalThis as any;
 // deno-lint-ignore no-explicit-any
