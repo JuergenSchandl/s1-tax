@@ -156,7 +156,10 @@
   L.textPruefung = function (g, text) {
     var s = summen(g), t = String(text || '');
     if (t.replace(/\s/g, '').length < 20) return { quelle: 'keintext', summe: s.brutto };
-    if (s.f.waehrung && s.f.waehrung !== 'EUR') return { quelle: 'text', summe: s.brutto, fremd: s.f.waehrung, ok: false };
+    /* Fremdwährung: im Dokument steht der Betrag in der Fremdwährung (z. B. 200.00 USD), den Euro-Betrag liefert der Kontoauszug */
+    var fw = s.f.lesung && s.f.lesung.fremd;
+    if (fw && fw.waehrung) { var da = L.betragImText(t, fw.betrag); return { quelle: 'text', summe: s.brutto, fremd: fw.waehrung, fremdBetrag: L.n(fw.betrag), fremdOk: da, umgerechnet: true, ok: da }; }
+    if (s.f.waehrung && s.f.waehrung !== 'EUR') return { quelle: 'text', summe: s.brutto, fremd: s.f.waehrung, fremdBetrag: s.brutto, fremdOk: L.betragImText(t, s.brutto), ok: false };
     var br = L.betragImText(t, s.brutto);
     var ust = s.ust > 0 ? (L.betragImText(t, s.ust) || s.vst.every(function (b) { return L.betragImText(t, b.ust); })) : null;
     return { quelle: 'text', summe: s.brutto, ust_summe: s.ust, brutto: br, ust: ust, datum: L.datumImText(t, g.datum || s.f.datum), nr: (g.rechnungsnr || s.f.rechnungsnr) ? L.nrImText(t, g.rechnungsnr || s.f.rechnungsnr) : null, ok: br && ust !== false };
@@ -198,7 +201,12 @@
   /* Gelesene Werte gegen die E-Rechnung: stimmt alles, oder lässt es sich eindeutig korrigieren? */
   L.eRechnungVergleich = function (g, x) {
     var s = summen(g), out = { quelle: 'xml', format: x.format, summe: s.brutto, brutto: x.brutto, ust: x.ust, nr: x.nr || null, datum: x.datum || null, abw: [] };
-    if (x.waehrung && x.waehrung !== 'EUR') { out.fremd = x.waehrung; out.ok = false; return out; }
+    if (x.waehrung && x.waehrung !== 'EUR') {
+      var fw = s.f.lesung && s.f.lesung.fremd;
+      out.fremd = x.waehrung; out.fremdBetrag = x.brutto;
+      out.fremdOk = Math.abs(x.brutto - (fw && fw.waehrung === x.waehrung ? L.n(fw.betrag) : s.brutto)) <= 0.01;
+      out.umgerechnet = !!(fw && fw.waehrung === x.waehrung); out.ok = out.umgerechnet && out.fremdOk; return out;
+    }
     var alleVst = s.rows.every(function (b) { return (b.steuerart || 'vst') === 'vst'; });
     if (Math.abs(x.brutto - s.brutto) > 0.01) out.abw.push('brutto');
     if (alleVst && x.ust !== null && Math.abs(x.ust - s.ust) > 0.01) out.abw.push('ust');
@@ -238,7 +246,20 @@
     var s = summen(g), l = s.f.lesung || {}, p = l.pruefung, k = l.kontrolle, z = [], ok = false, kurz = '';
     var fr = function (x) { return Math.abs(L.n(x) - s.brutto) <= 0.011; };
     if (g.quelle === 'import') return { ok: true, zeilen: [], kurz: '', import: true };
-    if (p && p.quelle === 'xml' && fr(p.summe)) {
+    var fu = L.fremdWaehrung(g); fu = fu && !fu.offen && fr(fu.eur) ? fu : null;
+    if (fu) {
+      /* auf Euro umgerechnete Fremdwährung: das Dokument zeigt den Fremdbetrag, der Kontoauszug denselben Ursprungsbetrag und den Euro-Betrag */
+      var fb = L.fmt(fu.betrag) + ' ' + fu.waehrung, fr2 = L.r2(fu.betrag - L.n((l.fremd || {}).bar));
+      var pf = p && p.fremd === fu.waehrung && Math.abs(L.n(p.fremdBetrag !== undefined ? p.fremdBetrag : p.summe) - fu.betrag) <= 0.011 ? p : null;
+      if (pf && pf.fremdOk === true) z.push({ a: 'ok', t: 'Im Dokument gefunden: ' + fb + '.' });
+      else if (pf && pf.fremdOk === false) z.push({ a: 'warn', t: 'Der Betrag ' + fb + ' steht so nicht im Dokument. Bitte prüfen.' });
+      var ub = D.bank.filter(function (x) { return x.beleg_gruppe === g.gruppe; }).map(L.ursprung).filter(Boolean);
+      var umr = 'als ' + L.eur(fu.eur) + ' übernommen' + (fu.kurs ? ' (Kurs ' + String(fu.kurs).replace('.', ',') + ')' : '');
+      if (ub.length === 1 && ub[0].waehrung === fu.waehrung && Math.abs(ub[0].betrag - fr2) < 0.005) {
+        ok = !(pf && pf.fremdOk === false); kurz = 'Fremdwährung laut Kontoauszug';
+        z.push({ a: 'ok', t: 'Rechnung ' + fb + ', im Kontoauszug derselbe Ursprungsbetrag; ' + umr + '.' });
+      } else z.push({ a: 'info', t: 'Rechnung ' + fb + ', ' + umr + (fu.quelle === 'hand' ? ' (Euro-Betrag von Hand bestätigt)' : '') + '.' });
+    } else if (p && p.quelle === 'xml' && fr(p.summe)) {
       if (p.ok) { ok = true; kurz = 'Beträge laut E-Rechnung'; z.push({ a: 'ok', t: 'E-Rechnung in der PDF: Betrag' + (p.nr ? ', Nummer' : '') + (p.datum ? ' und Datum' : '') + ' exakt übernommen.' + (p.vorher !== undefined ? ' Vorher gelesen: ' + L.eur(p.vorher) + '.' : '') }); }
       else if (p.fremd) z.push({ a: 'warn', t: 'E-Rechnung in ' + p.fremd + ': bitte den Euro-Betrag selbst prüfen.' });
       else z.push({ a: 'bad', t: 'Laut eingebetteter E-Rechnung ' + L.eur(p.brutto) + (p.ust !== null && p.abw.indexOf('ust') >= 0 ? ' (Steuer ' + L.eur(p.ust) + ')' : '') + ', gelesen ' + L.eur(s.brutto) + '. Bitte prüfen.' });
@@ -274,6 +295,12 @@
       .filter(function (w) { return w.length >= 3 && L.STOP.indexOf(w) < 0 && !/^\d+$/.test(w); });
   };
   L.aehnlich = function (a, b) { var x = L.tokens(a), y = L.tokens(b); return x.some(function (w) { return y.some(function (v) { return v === w || (w.length >= 4 && v.length >= 4 && (v.indexOf(w) === 0 || w.indexOf(v) === 0)); }); }); };
+  /* kurze Firmennamen, die L.tokens auslässt (z. B. „ZR“ in „ZR DENIA“ und „ZR Neumáticos“): erstes Wort gleich */
+  L.ersterName = function (a, b) {
+    var w = function (s) { var m = String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').match(/[a-z0-9]+/); return m && /[a-z]/.test(m[0]) ? m[0] : ''; };
+    var x = w(a);
+    return x.length >= 2 && x === w(b) && L.STOP.indexOf(x) < 0;
+  };
   L.anbieter = function (name) {
     var t = L.tokens(String(name || '').replace(/\*.*$/, ' ').replace(/\b(amzn|amazon)\b.*$/i, 'amazon'));
     return t.slice(0, 2).join(' ') || String(name || '').toLowerCase().trim();
@@ -570,6 +597,65 @@
   };
 
   /* ---------- Bankabgleich ---------- */
+  /* Rundung: bis 5 Cent Unterschied gilt eine Abbuchung als passend – wie bei der Gegenprobe (bankProbe) und der Selbstprüfung.
+     Genaue Treffer gehen immer vor; automatisch zugeordnet wird eine Rundung nur mit passendem Namen. */
+  L.RUNDUNG = 0.05;
+  L.passtBetrag = function (a, b) { return Math.abs(L.r2(L.n(a) - L.n(b))) <= L.RUNDUNG + 1e-9; };
+  /* Zahl mit Punkt oder Komma als Dezimalzeichen (Kontoauszug englisch oder deutsch); dezimal: einzelnes Zeichen ist immer Dezimalzeichen (Kurs) */
+  L.zahlFrei = function (s, dezimal) {
+    s = String(s || '').replace(/[^\d.,]/g, '');
+    var k = s.lastIndexOf(','), p = s.lastIndexOf('.');
+    if (k >= 0 && p >= 0) s = k > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    else if (k >= 0 || p >= 0) {
+      var teile = s.split(k >= 0 ? ',' : '.');
+      var tausender = !dezimal && teile.length > 1 && teile[0].length <= 3 && teile.slice(1).every(function (t) { return t.length === 3; });
+      s = tausender ? teile.join('') : teile.length === 2 ? teile[0] + '.' + teile[1] : '';
+    }
+    var v = s === '' ? NaN : Number(s);
+    return isFinite(v) ? v : NaN;
+  };
+  /* Fremdwährung laut Kontoauszug, z. B. „Ursprungsbetrag 200.00 USD | Wechselkurs 0.91275“ (aus dem PDF und dem CSV) */
+  L.ursprung = function (bk) {
+    var m = String((bk && bk.info) || '').match(/Ursprungsbetrag\s+-?\s*([\d.,]+)\s*([A-Za-z]{3})\b(?:\s*\|\s*Wechselkurs\s+([\d.,]+))?/i);
+    if (!m) return null;
+    var w = m[2].toUpperCase(), betrag = L.r2(L.zahlFrei(m[1])), kurs = m[3] ? L.zahlFrei(m[3], true) : NaN;
+    if (w === 'EUR' || !(betrag > 0)) return null;
+    return { betrag: betrag, waehrung: w, kurs: kurs > 0 ? kurs : null };
+  };
+  /* Beleg in Fremdwährung. offen: Beträge stehen noch in der Fremdwährung (so gelesen);
+     sonst schon auf Euro laut Kontoauszug umgerechnet, die Fremdwährung steht in lesung.fremd */
+  L.fremdWaehrung = function (g) {
+    if (!g) return null;
+    var rows = g.rows || [g], f = rows.filter(function (b) { return !b.storniert; })[0] || rows[0] || {};
+    if (f.waehrung && f.waehrung !== 'EUR') return { offen: true, waehrung: f.waehrung, betrag: L.bankSoll(g) };
+    var fw = f.lesung && f.lesung.fremd;
+    return fw && fw.waehrung ? { offen: false, waehrung: fw.waehrung, betrag: L.n(fw.betrag), eur: L.n(fw.eur), kurs: fw.kurs || null, bank_datum: fw.bank_datum || null } : null;
+  };
+  /* Beleg in Fremdwährung auf den Euro-Betrag laut Kontoauszug umrechnen: alle Zeilen anteilig, Rest-Cent auf die größte Zeile.
+     eur = Betrag vom Konto; ein bar bezahlter Teil wird mit demselben Kurs umgerechnet. Liefert [{ id, patch }]. */
+  L.fremdUmrechnung = function (rows, eur, info) {
+    info = info || {};
+    var aktiv = rows.filter(function (b) { return !b.storniert; }), g = L.gruppen(rows)[0];
+    if (!g || !aktiv.length) return [];
+    var w = aktiv[0].waehrung && aktiv[0].waehrung !== 'EUR' ? aktiv[0].waehrung : info.waehrung;
+    var summe = L.r2(aktiv.reduce(function (n, b) { return n + L.n(b.brutto); }, 0)), bar = L.barAnteil(g), soll = L.r2(summe - bar);
+    eur = L.r2(Math.abs(L.n(eur)));
+    if (!w || w === 'EUR' || !(soll > 0) || !(eur > 0)) return [];
+    var f = eur / soll, barNeu = bar ? L.r2(bar * f) : 0, ziel = L.r2(eur + barNeu);
+    var neu = aktiv.map(function (b) {
+      var br = L.r2(L.n(b.brutto) * f), ust = (b.steuerart || 'vst') === 'vst' ? L.r2(L.n(b.ust) * f) : L.n(b.ust);
+      return { b: b, brutto: br, ust: ust };
+    });
+    var rest = L.r2(ziel - neu.reduce(function (n, x) { return n + x.brutto; }, 0));
+    if (rest) { var gross = neu.reduce(function (a, x) { return Math.abs(x.brutto) > Math.abs(a.brutto) ? x : a; }); gross.brutto = L.r2(gross.brutto + rest); }
+    var fremd = { betrag: summe, waehrung: w, eur: ziel, kurs: info.kurs || Math.round(f * 100000) / 100000, quelle: info.quelle || 'kontoauszug', bank_datum: info.datum || null, am: info.am || null };
+    if (bar) fremd.bar = bar;
+    return neu.map(function (x) {
+      var patch = { brutto: x.brutto, ust: x.ust, netto: L.r2(x.brutto - x.ust), waehrung: 'EUR', lesung: Object.assign({}, x.b.lesung || {}, { fremd: fremd }) };
+      if (L.n(x.b.bar_anteil) > 0) patch.bar_anteil = barNeu;
+      return { id: x.b.id, patch: patch };
+    });
+  };
   /* Rechnung noch nicht bezahlt: Der Kontoauszug des Monats ist eingelesen, aber keine Zahlung dazu da.
      Istbesteuerung (Umsatz unter 2 Mio.): Vorsteuer erst mit der Zahlung (§ 12 Abs. 1 Z 1 UStG), Ausgabe ebenso (§ 19 EStG).
      Die Rechnung zählt deshalb erst im Monat der Zahlung, so wie bisher bei der CNC. */
@@ -598,16 +684,26 @@
         if (v.gruppe[g.gruppe] && v.gruppe[g.gruppe].id !== bk.id) return;
         var dm = (g.jahr * 12 + g.monat) - (bk.jahr * 12 + bk.monat);
         var tage = g.datum ? Math.abs(L.tageBis(g.datum, bk.datum)) : 0;
-        var soll = L.bankSoll(g), gleich = Math.abs(soll - amt) < 0.005, name = L.aehnlich(bk.name + ' ' + bk.info, g.lieferant + ' ' + g.text);
-        var score = (gleich ? 100 : Math.abs(soll - amt) < Math.max(1, amt * 0.05) ? 30 : 0) + (name ? 40 : 0) - Math.abs(dm) * 10 - Math.min(tage, 30);
+        var soll = L.bankSoll(g), name = L.aehnlich(bk.name + ' ' + bk.info, g.lieferant + ' ' + g.text) || L.ersterName(bk.name, g.lieferant);
+        var fw = L.fremdWaehrung(g), offen = !!(fw && fw.offen), gleich, rund = false, fremd = null;
+        if (offen) {
+          /* Beleg noch in Fremdwährung (z. B. 200,00 USD): mit dem Ursprungsbetrag im Kontoauszug vergleichen, nicht mit dem Euro-Betrag */
+          var u = L.ursprung(bk);
+          gleich = !!(u && u.waehrung === fw.waehrung && Math.abs(u.betrag - fw.betrag) < 0.005);
+          if (gleich) fremd = { betrag: u.betrag, waehrung: u.waehrung, kurs: u.kurs, eur: amt };
+        } else {
+          gleich = Math.abs(soll - amt) < 0.005;
+          rund = !gleich && L.passtBetrag(soll, amt);
+        }
+        var score = (gleich ? 100 : rund ? 90 : !offen && Math.abs(soll - amt) < Math.max(1, amt * 0.05) ? 30 : 0) + (name ? 40 : 0) - Math.abs(dm) * 10 - Math.min(tage, 30);
         /* weniger abgebucht als der Beleg, gleicher Lieferant: vielleicht der Rest bar (Anzahlung) */
-        var rest = !gleich && name && !L.barAnteil(g) && amt > 0 && amt < g.brutto - 0.005 ? L.r2(g.brutto - amt) : 0;
+        var rest = !gleich && !rund && !offen && name && !L.barAnteil(g) && amt > 0 && amt < g.brutto - 0.005 ? L.r2(g.brutto - amt) : 0;
         var bar = g.zahlung === 'bar';
-        var spaeter = gleich && name && g.zahlung === 'bank' && g.datum && bk.datum >= g.datum && L.tageBis(bk.datum, g.datum) <= 75 && dm <= 0 && dm >= -3;
-        if (!alle && (!gleich || Math.abs(dm) > 1 || tage > 12) && !spaeter) return;
+        var spaeter = (gleich || rund) && name && g.zahlung === 'bank' && g.datum && bk.datum >= g.datum && L.tageBis(bk.datum, g.datum) <= 75 && dm <= 0 && dm >= -3;
+        if (!alle && ((!gleich && !rund) || Math.abs(dm) > 1 || tage > 12) && !spaeter) return;
         if (!alle && bar && (!name || tage > 5)) return;
         if (alle && score < 0 && !name && !gleich) return;
-        out.push({ art: 'beleg', g: g, gleich: gleich, name: name, bar: bar, rest: rest, score: score - (bar ? 15 : 0) });
+        out.push({ art: 'beleg', g: g, gleich: gleich, rund: rund, diff: rund ? L.r2(amt - soll) : 0, fremd: fremd, name: name, bar: bar, rest: rest, score: score - (bar ? 15 : 0) });
       });
     } else {
       D.ausgang.forEach(function (a) {
@@ -690,7 +786,7 @@
   };
   /* Vorschläge für alle offenen Buchungen; nur eindeutige werden automatisch übernommen */
   L.autoAbgleich = function (D, jahr, monat) {
-    var out = [], belegt = {}, rg = {}, gepaart = {};
+    var out = [], belegt = {}, rg = {}, gepaart = {}, rundSpaeter = [];
     D.bank.forEach(function (bk) {
       if (bk.art !== 'offen' || (jahr && bk.jahr !== jahr) || (monat && bk.monat !== monat)) return;
       var r = L.regelArt(bk);
@@ -720,12 +816,18 @@
       var top = c.filter(function (k) { return k.gleich; });
       if (top.length > 1) { var mitName = top.filter(function (k) { return k.name; }); if (mitName.length) top = mitName; }
       if (top.length === 1 || (top.length > 1 && top[0].score - top[1].score >= 10)) {
-        var g = top[0].g; belegt[g.gruppe] = 1;
-        out.push({ bank: bk, patch: { art: 'beleg', beleg_gruppe: g.gruppe }, monatNeu: !g.nr && (g.jahr !== bk.jahr || g.monat !== bk.monat) ? { gruppe: g.gruppe, jahr: bk.jahr, monat: bk.monat } : null, karte: g.zahlung === 'bar' ? g.gruppe : null });
+        out.push(zuordnung(bk, top[0]));
         return;
       }
-      if (!c.length) { var s = L.steuerBuchung(bk); if (s) out.push({ bank: bk, neuerBeleg: s }); }
+      /* nur Rundung (bis 5 Cent): erst entscheiden, wenn alle genauen Treffer vergeben sind */
+      if (!top.length && c.some(function (k) { return k.rund; })) { rundSpaeter.push(bk); return; }
+      if (!top.length) { var s = L.steuerBuchung(bk); if (s) out.push({ bank: bk, neuerBeleg: s }); }
     });
+    function zuordnung(bk, k) {
+      var g = k.g; belegt[g.gruppe] = 1;
+      return { bank: bk, patch: { art: 'beleg', beleg_gruppe: g.gruppe }, monatNeu: !g.nr && (g.jahr !== bk.jahr || g.monat !== bk.monat) ? { gruppe: g.gruppe, jahr: bk.jahr, monat: bk.monat } : null, karte: g.zahlung === 'bar' ? g.gruppe : null,
+        rund: k.rund ? k.diff : 0, fremd: k.fremd ? Object.assign({ gruppe: g.gruppe, datum: bk.datum }, k.fremd) : null };
+    }
     /* zweiter Durchgang: mehrere Abbuchungen zu einem Beleg (z. B. Uber-Fahrten einer Reise) */
     var erledigt = {}; out.forEach(function (x) { erledigt[x.bank.id] = 1; });
     var v = L.verknuepft(D);
@@ -742,6 +844,14 @@
       if (Math.abs(summe - L.bankSoll(g)) > 0.005) return;
       belegt[g.gruppe] = 1;
       teile.forEach(function (bk) { erledigt[bk.id] = 1; out.push({ bank: bk, patch: { art: 'beleg', beleg_gruppe: g.gruppe }, monatNeu: !g.nr && (g.jahr !== bk.jahr || g.monat !== bk.monat) ? { gruppe: g.gruppe, jahr: bk.jahr, monat: bk.monat } : null }); });
+    });
+    /* dritter Durchgang: Rundung bis 5 Cent – nur mit passendem Namen und nur, wenn der Treffer eindeutig ist
+       (sonst landen z. B. zwei Amazon-Käufe über 24,90 und 24,94 € beim falschen Beleg) */
+    rundSpaeter.forEach(function (bk) {
+      if (erledigt[bk.id]) return;
+      var r = L.kandidaten(D, bk, false).filter(function (k) { return k.art === 'beleg' && k.rund && k.name && !belegt[k.g.gruppe]; });
+      if (r.length === 1 || (r.length > 1 && r[0].score - r[1].score >= 10)) { erledigt[bk.id] = 1; out.push(zuordnung(bk, r[0])); return; }
+      var s = L.steuerBuchung(bk); if (s) out.push({ bank: bk, neuerBeleg: s });
     });
     return out;
   };
@@ -816,6 +926,8 @@
         if (barG && ki === 0) hinw.push('davon ' + L.eur(barG) + ' bar angezahlt, ' + L.eur(L.bankSoll(g)) + ' vom Konto');
         if (b0.status === 'unklar') hinw.push('unklar');
         if (b0.waehrung && b0.waehrung !== 'EUR') hinw.push('Währung ' + b0.waehrung);
+        var fwx = ki === 0 ? L.fremdWaehrung(g) : null;
+        if (fwx && !fwx.offen) hinw.push('Rechnung ' + L.fmt(fwx.betrag) + ' ' + fwx.waehrung + ', Euro laut Kontoauszug');
         rows.push([{ v: g.datum || null, t: 'd', s: 'datum' }, g.lieferant, '', b0.text + L.bewirtungText(g), Number(b0.konto) || null, { v: brutto, s: 'buch' }, netto, { f: '=F' + ri + '-G' + ri, s: 'buch' }, g.zahlung === 'bar' ? 'Barbeleg' : auszug, { v: L.belegNr(g) || 'neu', t: 's', s: 'text' }, hinw.join(', ') || null]);
       });
     });
