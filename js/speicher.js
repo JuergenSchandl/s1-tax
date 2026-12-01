@@ -118,13 +118,24 @@
         var neu = res.data && res.data[0];
         return (dok ? APP.belegPruefen(row.gruppe, dok).catch(function (e) { if (window.console) console.warn('Gegenprobe', e); }) : Promise.resolve()).then(function () {
         neu = D.belege.filter(function (b) { return b.gruppe === row.gruppe && !b.storniert; })[0] || neu;
+        /* Kontoauszug schon eingelesen? Dann gleich die passende Abbuchung suchen (vor dem Bestätigen, damit die Gegenprobe die Bank mitprüft) */
+        var fertig = function (extra) {
+          var zu = [];
+          return (bank ? Promise.resolve([]) : APP.bankFuerBelege([row.gruppe]).catch(function () { return []; })).then(function (b) {
+            zu = b || [];
+            return APP.autoBestaetigen(function (x) { return x.gruppe === row.gruppe; });
+          }).then(function (n) {
+            var akt = D.belege.filter(function (b) { return b.gruppe === row.gruppe && !b.storniert; })[0] || neu || row;
+            return Object.assign(akt, extra || {}, { r: r, auto: n > 0, bankZu: zu[0] || null });
+          });
+        };
         /* Barbeleg oder fotografierter Kartenbeleg: Monat nach dem Belegdatum, solange der Monat noch offen ist */
         if (neu && (neu.zahlung === 'bar' || neu.quelle === 'scan') && neu.datum && !neu.nr && !bank) {
           var j = +neu.datum.slice(0, 4), m = +neu.datum.slice(5, 7), mo = L.monat(D, j, m);
           if ((j !== neu.jahr || m !== neu.monat) && !(mo && mo.abgeschlossen_am) && Math.abs((j * 12 + m) - (neu.jahr * 12 + neu.monat)) <= 2)
-            return APP.upd('belege', { gruppe: neu.gruppe }, { jahr: j, monat: m }).then(function () { return APP.autoBestaetigen(function (b) { return b.gruppe === row.gruppe; }); }).then(function (n) { return Object.assign(neu, { verschoben: L.MONATE[m] + ' ' + j, r: r, auto: n > 0 }); });
+            return APP.upd('belege', { gruppe: neu.gruppe }, { jahr: j, monat: m }).then(function () { return fertig({ verschoben: L.MONATE[m] + ' ' + j }); });
         }
-        return APP.autoBestaetigen(function (b) { return b.gruppe === row.gruppe; }).then(function (n) { return Object.assign(neu || row, { r: r, auto: n > 0 }); });
+        return fertig();
         });
       });
     }).catch(function (e) {

@@ -158,8 +158,9 @@
   }
 
   /* ---------- Automatisch zuordnen ---------- */
-  function abgleichAnwenden(j, m) {
-    var liste = L.autoAbgleich(D, j, m), n = 0;
+  function abgleichAnwenden(j, m) { return anwenden(L.autoAbgleich(D, j, m)); }
+  function anwenden(liste) {
+    var n = 0;
     return liste.reduce(function (p, x) {
       return p.then(function () {
         if (x.neuerBeleg) {
@@ -181,6 +182,23 @@
     }, Promise.resolve()).then(function () { return n; });
   }
   APP.abgleichAnwenden = abgleichAnwenden;
+  /* Beleg kommt erst nach dem Kontoauszug (oder wurde geändert): passende Abbuchung suchen und verbinden.
+     Dieselben Regeln wie „Automatisch zuordnen“ (nur eindeutige Treffer), aber nur für diese Belege. Liefert die verbundenen Abbuchungen. */
+  APP.bankFuerBelege = function (gruppen) {
+    if (!S.me || !navigator.onLine || !gruppen || !gruppen.length) return Promise.resolve([]);
+    var wo = {}, v = L.verknuepft(D);
+    gruppen.forEach(function (g) { wo[g] = 1; });
+    var liste = L.autoAbgleich(D).filter(function (x) { return x.patch && x.patch.art === 'beleg' && wo[x.patch.beleg_gruppe] && !v.gruppe[x.patch.beleg_gruppe]; });
+    return anwenden(liste).then(function () { return liste.map(function (x) { return x.bank; }); });
+  };
+  /* beim Öffnen der App: alle Belege, die laut Kontoauszug „noch nicht bezahlt“ sind, noch einmal suchen (z. B. am anderen Gerät hochgeladen) */
+  APP.bankWartende = function () {
+    var w = Object.keys(L.wartend(D));
+    return APP.bankFuerBelege(w).then(function (zu) {
+      if (zu.length) { APP.ok(zu.length === 1 ? 'Abbuchung ' + zu[0].name + ' vom ' + L.datum(zu[0].datum) + ' wurde ihrem Beleg zugeordnet.' : zu.length + ' Abbuchungen wurden ihren Belegen zugeordnet.'); APP.render(); }
+      return zu;
+    }).catch(function (e) { APP.fehler(e, 'Bankabgleich'); return []; });
+  };
   /* Beleg in Fremdwährung (z. B. USD) auf den abgebuchten Euro-Betrag umrechnen; die Fremdwährung bleibt im Beleg vermerkt */
   function fremdAnwenden(gruppe, info) {
     var rows = D.belege.filter(function (x) { return x.gruppe === gruppe; });

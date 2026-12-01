@@ -170,7 +170,7 @@
     u.gruppe = r.gruppe; u.jahr = r.jahr; u.monat = r.monat;
     if (r.leseFehler) { u.status = 'fehler'; u.art = 'pruefen'; u.text = r.leseFehler.length > 60 ? 'hochgeladen, aber nicht gelesen · bitte selbst ausfüllen' : r.leseFehler; return r; }
     u.status = 'fertig'; u.art = 'ok'; u.auto = !!r.auto;
-    u.text = (r.lieferant || 'gelesen') + ' · ' + L.eur(r.brutto) + (r.verschoben ? ' · nach ' + r.verschoben : '') + (r.auto ? ' · bestätigt' : '');
+    u.text = (r.lieferant || 'gelesen') + ' · ' + L.eur(r.brutto) + (r.verschoben ? ' · nach ' + r.verschoben : '') + (r.bankZu ? ' · bezahlt am ' + L.datumKurz(r.bankZu.datum) : '') + (r.auto ? ' · bestätigt' : '');
     if (r.r && r.r.doppelt) { u.status = 'fehler'; u.art = 'pruefen'; u.text = 'gibt es vermutlich schon: ' + r.r.doppelt; u.ziel = r.r.doppelt_gruppe || null; }
     if (r.r && r.r.fremd) { u.status = 'fehler'; u.art = 'pruefen'; u.text = 'geht an ' + r.r.fremd + ', nicht an S1 Secure · zählt vorerst nicht mit'; }
     return r;
@@ -616,7 +616,10 @@
       return Promise.all(jobs).then(function () {
         if (st.bank) return APP.upd('bank', { id: st.bank.id }, { art: 'beleg', beleg_gruppe: gruppe });
       }).then(function () { return bankNachziehen(gruppe); }).then(function () {
-        APP.schliessen(); APP.ok('Gespeichert.'); APP.render();
+        /* noch ohne Abbuchung (z. B. Betrag gerade korrigiert)? dann jetzt die passende suchen */
+        return APP.bankFuerBelege([gruppe]).catch(function () { return []; });
+      }).then(function (zu) {
+        APP.schliessen(); APP.ok('Gespeichert.' + (zu && zu.length ? ' Mit der Abbuchung vom ' + L.datum(zu[0].datum) + ' verbunden.' : '')); APP.render();
       });
     });
     });
