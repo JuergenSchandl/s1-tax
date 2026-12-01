@@ -263,7 +263,7 @@
         }
       }
       var frage = umrechnen.then(function (ja) {
-        if (ja) return fremdAnwenden(g.gruppe, { eur: summe, waehrung: fw.waehrung, kurs: u && u.waehrung === fw.waehrung ? u.kurs : null, datum: b.datum, quelle: quelle });
+        if (ja) return fremdAnwenden(g.gruppe, { eur: summe, waehrung: fw.waehrung, kurs: u && u.waehrung === fw.waehrung && Math.abs(u.betrag - fw.betrag) < 0.005 ? u.kurs : null, datum: b.datum, quelle: quelle });
       }).then(function () {
         g = L.gruppen(D.belege, function (x) { return x.gruppe === gid; })[0];
         /* bis 5 Cent Unterschied ist Rundung (wie bei der Gegenprobe) */

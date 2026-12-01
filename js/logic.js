@@ -159,7 +159,7 @@
     /* Fremdwährung: im Dokument steht der Betrag in der Fremdwährung (z. B. 200.00 USD), den Euro-Betrag liefert der Kontoauszug */
     var fw = s.f.lesung && s.f.lesung.fremd;
     if (fw && fw.waehrung) { var da = L.betragImText(t, fw.betrag); return { quelle: 'text', summe: s.brutto, fremd: fw.waehrung, fremdBetrag: L.n(fw.betrag), fremdOk: da, umgerechnet: true, ok: da }; }
-    if (s.f.waehrung && s.f.waehrung !== 'EUR') return { quelle: 'text', summe: s.brutto, fremd: s.f.waehrung, fremdBetrag: s.brutto, fremdOk: L.betragImText(t, s.brutto), ok: false };
+    if (s.f.waehrung && s.f.waehrung !== 'EUR') { var fo = L.fremdWaehrung(g), fb = fo && fo.offen ? fo.gesamt : s.brutto; return { quelle: 'text', summe: s.brutto, fremd: s.f.waehrung, fremdBetrag: fb, fremdOk: L.betragImText(t, fb), ok: false }; }
     var br = L.betragImText(t, s.brutto);
     var ust = s.ust > 0 ? (L.betragImText(t, s.ust) || s.vst.every(function (b) { return L.betragImText(t, b.ust); })) : null;
     return { quelle: 'text', summe: s.brutto, ust_summe: s.ust, brutto: br, ust: ust, datum: L.datumImText(t, g.datum || s.f.datum), nr: (g.rechnungsnr || s.f.rechnungsnr) ? L.nrImText(t, g.rechnungsnr || s.f.rechnungsnr) : null, ok: br && ust !== false };
@@ -627,7 +627,14 @@
   L.fremdWaehrung = function (g) {
     if (!g) return null;
     var rows = g.rows || [g], f = rows.filter(function (b) { return !b.storniert; })[0] || rows[0] || {};
-    if (f.waehrung && f.waehrung !== 'EUR') return { offen: true, waehrung: f.waehrung, betrag: L.bankSoll(g) };
+    if (f.waehrung && f.waehrung !== 'EUR') {
+      /* Der Lese-Dienst trägt manchmal einen geschätzten Euro-Betrag ein (z. B. 17,20 statt 20,00 USD);
+         der Betrag in der Fremdwährung steht dann in ki.fremdbetrag – der zählt, nicht die Schätzung */
+      var kf = L.n(f.lesung && f.lesung.ki && f.lesung.ki.fremdbetrag);
+      var summe = L.r2(rows.filter(function (b) { return !b.storniert; }).reduce(function (n, b) { return n + L.n(b.brutto); }, 0));
+      return kf > 0 ? { offen: true, waehrung: f.waehrung, betrag: L.r2(kf - L.barAnteil(g)), gesamt: L.r2(kf), schaetzung: Math.abs(kf - summe) >= 0.005 ? summe : null }
+        : { offen: true, waehrung: f.waehrung, betrag: L.bankSoll(g), gesamt: summe, schaetzung: null };
+    }
     var fw = f.lesung && f.lesung.fremd;
     return fw && fw.waehrung ? { offen: false, waehrung: fw.waehrung, betrag: L.n(fw.betrag), eur: L.n(fw.eur), kurs: fw.kurs || null, bank_datum: fw.bank_datum || null } : null;
   };
@@ -648,7 +655,9 @@
     });
     var rest = L.r2(ziel - neu.reduce(function (n, x) { return n + x.brutto; }, 0));
     if (rest) { var gross = neu.reduce(function (a, x) { return Math.abs(x.brutto) > Math.abs(a.brutto) ? x : a; }); gross.brutto = L.r2(gross.brutto + rest); }
-    var fremd = { betrag: summe, waehrung: w, eur: ziel, kurs: info.kurs || Math.round(f * 100000) / 100000, quelle: info.quelle || 'kontoauszug', bank_datum: info.datum || null, am: info.am || null };
+    /* Betrag in der Fremdwährung: wie gelesen (ki.fremdbetrag), nicht eine geschätzte Euro-Zahl im Betragsfeld */
+    var fw0 = L.fremdWaehrung(g), fremdGesamt = info.fremdBetrag > 0 ? L.r2(info.fremdBetrag) : fw0 && fw0.offen ? fw0.gesamt : summe;
+    var fremd = { betrag: fremdGesamt, waehrung: w, eur: ziel, kurs: info.kurs || Math.round(ziel / fremdGesamt * 100000) / 100000, quelle: info.quelle || 'kontoauszug', bank_datum: info.datum || null, am: info.am || null };
     if (bar) fremd.bar = bar;
     return neu.map(function (x) {
       var patch = { brutto: x.brutto, ust: x.ust, netto: L.r2(x.brutto - x.ust), waehrung: 'EUR', lesung: Object.assign({}, x.b.lesung || {}, { fremd: fremd }) };
