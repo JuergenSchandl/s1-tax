@@ -9,7 +9,14 @@
   function verknuepfung(b) {
     if (b.beleg_gruppe) {
       var g = L.gruppen(D.belege, function (x) { return x.gruppe === b.beleg_gruppe; })[0];
-      if (g) return '<a href="#" data-act="beleg" data-g="' + g.gruppe + '">' + (L.belegNr(g) || 'neu') + ' · ' + h(g.lieferant) + '</a>' + (L.barAnteil(g) ? ' <span class="chip">+ ' + L.fmt(L.barAnteil(g)) + ' bar</span>' : '') + (D.bank.filter(function (x) { return x.beleg_gruppe === g.gruppe; }).length === 1 && Math.abs(L.bankSoll(g) + b.betrag) > 0.005 && !g.storniert ? ' <span class="chip warn">Beleg ' + L.fmt(g.brutto) + '</span>' : '') + (g.storniert ? ' <span class="chip bad">Beleg storniert</span>' : '');
+      if (g) {
+        /* ein Beleg, eine Abbuchung: Unterschied bis 5 Cent ist Rundung, mehr ist eine echte Abweichung */
+        var einzeln = !g.storniert && D.bank.filter(function (x) { return x.beleg_gruppe === g.gruppe; }).length === 1, diff = Math.abs(L.r2(L.bankSoll(g) + L.n(b.betrag)));
+        var fw = L.fremdWaehrung(g);
+        return '<a href="#" data-act="beleg" data-g="' + g.gruppe + '">' + (L.belegNr(g) || 'neu') + ' · ' + h(g.lieferant) + '</a>' + (L.barAnteil(g) ? ' <span class="chip">+ ' + L.fmt(L.barAnteil(g)) + ' bar</span>' : '') +
+          (fw ? ' <span class="chip' + (fw.offen ? ' warn' : '') + '">' + L.fmt(fw.betrag) + ' ' + h(fw.waehrung) + '</span>' : '') +
+          (einzeln && !(fw && fw.offen) && diff > L.RUNDUNG + 1e-9 ? ' <span class="chip warn">Beleg ' + L.fmt(g.brutto) + '</span>' : einzeln && diff >= 0.005 && !(fw && fw.offen) ? ' <span class="chip">Rundung ' + L.fmt(diff) + '</span>' : '') + (g.storniert ? ' <span class="chip bad">Beleg storniert</span>' : '');
+      }
     }
     if (b.ausgang_id) { var a = D.ausgang.find(function (x) { return x.id === b.ausgang_id; }); if (a) return 'Rechnung ' + h(a.nr) + ' · ' + h(a.kunde); }
     if (b.art === 'fehl') {
@@ -167,11 +174,20 @@
           if (x.monatNeu) return APP.upd('belege', { gruppe: x.monatNeu.gruppe }, { jahr: x.monatNeu.jahr, monat: x.monatNeu.monat });
         }).then(function () {
           if (x.karte) return APP.upd('belege', { gruppe: x.karte }, { zahlung: 'bank' });
+        }).then(function () {
+          if (x.fremd) return fremdAnwenden(x.fremd.gruppe, { eur: x.fremd.eur, waehrung: x.fremd.waehrung, kurs: x.fremd.kurs, datum: x.fremd.datum, quelle: 'kontoauszug' });
         });
       });
     }, Promise.resolve()).then(function () { return n; });
   }
   APP.abgleichAnwenden = abgleichAnwenden;
+  /* Beleg in Fremdwährung (z. B. USD) auf den abgebuchten Euro-Betrag umrechnen; die Fremdwährung bleibt im Beleg vermerkt */
+  function fremdAnwenden(gruppe, info) {
+    var rows = D.belege.filter(function (x) { return x.gruppe === gruppe; });
+    var liste = L.fremdUmrechnung(rows, info.eur, Object.assign({ am: new Date().toISOString() }, info));
+    return liste.reduce(function (p, x) { return p.then(function () { return APP.upd('belege', { id: x.id }, x.patch); }); }, Promise.resolve()).then(function () { return liste.length; });
+  }
+  APP.fremdAnwenden = fremdAnwenden;
   APP.A['auto-abgleich'] = function (el) {
     APP.lauf(el, function () { return abgleichAnwenden(+el.dataset.j, +el.dataset.m).then(function (n) { APP.toast(n ? n + ' Buchung(en) zugeordnet.' : 'Keine eindeutigen Treffer. Bitte die offenen Buchungen einzeln klären.', n ? { ok: true } : { warn: true }); APP.render(); }); });
   };
@@ -195,7 +211,9 @@
     }
     if (!zugeordnet || b.art === 'beleg' || b.art === 'ausgang') {
       body += '<h3>' + (b.betrag < 0 ? 'Passende Belege' : 'Offene Ausgangsrechnungen') + '</h3>' + (kand.length ? '<div class="list card flat" style="padding:0">' + kand.map(function (k) {
-        if (k.art === 'beleg') return '<button type="button" class="item" data-act="bank-zu" data-id="' + b.id + '" data-g="' + k.g.gruppe + '"><div class="grow"><span class="t">' + h(k.g.lieferant || '(ohne Namen)') + '</span><span class="s">' + (L.belegNr(k.g) || 'neu') + ' · ' + L.MONATE[k.g.monat] + ' · ' + L.datum(k.g.datum) + ' · ' + h(k.g.text) + '</span></div><span class="amt">' + L.eur(k.g.brutto) + '</span>' + (k.gleich ? '<span class="chip ok">Betrag gleich</span>' : '') + (k.bar ? '<span class="chip yel">als bar erfasst, wird Karte</span>' : '') + (L.barAnteil(k.g) ? '<span class="chip">davon ' + L.fmt(L.barAnteil(k.g)) + ' bar</span>' : '') + (k.rest ? '<span class="chip yel">' + L.fmt(k.rest) + ' bar angezahlt?</span>' : '') + '</button>';
+        var kfw = k.art === 'beleg' ? L.fremdWaehrung(k.g) : null;
+        if (k.art === 'beleg') return '<button type="button" class="item" data-act="bank-zu" data-id="' + b.id + '" data-g="' + k.g.gruppe + '"><div class="grow"><span class="t">' + h(k.g.lieferant || '(ohne Namen)') + '</span><span class="s">' + (L.belegNr(k.g) || 'neu') + ' · ' + L.MONATE[k.g.monat] + ' · ' + L.datum(k.g.datum) + ' · ' + h(k.g.text) + '</span></div><span class="amt">' + (kfw && kfw.offen ? L.fmt(k.g.brutto) + ' ' + h(kfw.waehrung) : L.eur(k.g.brutto)) + '</span>' +
+          (k.fremd ? '<span class="chip ok">' + L.fmt(k.fremd.betrag) + ' ' + h(k.fremd.waehrung) + ' wie im Kontoauszug</span>' : k.gleich ? '<span class="chip ok">Betrag gleich</span>' : k.rund ? '<span class="chip ok">Rundung ' + L.fmt(Math.abs(k.diff)) + '</span>' : kfw && kfw.offen ? '<span class="chip yel">wird in Euro umgerechnet</span>' : '') + (k.bar ? '<span class="chip yel">als bar erfasst, wird Karte</span>' : '') + (L.barAnteil(k.g) ? '<span class="chip">davon ' + L.fmt(L.barAnteil(k.g)) + ' bar</span>' : '') + (k.rest ? '<span class="chip yel">' + L.fmt(k.rest) + ' bar angezahlt?</span>' : '') + '</button>';
         return '<button type="button" class="item" data-act="bank-zu" data-id="' + b.id + '" data-a="' + k.a.id + '"><div class="grow"><span class="t">Rechnung ' + h(k.a.nr) + ' · ' + h(k.a.kunde) + '</span><span class="s">vom ' + L.datum(k.a.datum) + (k.a.bezahlt_betrag !== null && !k.a.bezahlt_am ? ' · laut Liste bezahlt' : '') + '</span></div><span class="amt">' + L.eur(k.a.brutto) + '</span>' + (k.gleich ? '<span class="chip ok">Betrag gleich</span>' : '') + (k.nr ? '<span class="chip ok">Nummer im Text</span>' : '') + '</button>';
       }).join('') + '</div>' : '<div class="s">Kein passender Eintrag gefunden.</div>');
     }
@@ -212,14 +230,30 @@
   function nach(fn) { return function (el) { var b = D.bank.find(function (x) { return x.id === el.dataset.id; }); APP.lauf(el, function () { return fn(b, el); }).then(function () { APP.render(); }); }; }
   APP.A['bank-zu'] = nach(function (b, el) {
     if (el.dataset.g) {
-      var g = L.gruppen(D.belege, function (x) { return x.gruppe === el.dataset.g; })[0];
+      var gid = el.dataset.g, g = L.gruppen(D.belege, function (x) { return x.gruppe === gid; })[0];
       /* auch mehrere Abbuchungen für einen Beleg: stimmt die Summe, ist alles in Ordnung */
       var andere = D.bank.filter(function (x) { return x.beleg_gruppe === g.gruppe && x.id !== b.id; });
       var summe = L.r2(andere.concat([b]).reduce(function (n, x) { return n - L.n(x.betrag); }, 0));
-      var soll = L.bankSoll(g), passt = Math.abs(summe - soll) < 0.005;
-      /* weniger abgebucht als der Beleg: vielleicht wurde der Rest bar bezahlt (Anzahlung) */
-      var rest = !passt && !L.barAnteil(g) && summe > 0 && summe < g.brutto ? L.r2(g.brutto - summe) : 0;
-      var frage = rest ? APP.bestaetigen('Vom Konto gingen ' + L.eur(summe) + ' ab, der Beleg hat ' + L.eur(g.brutto) + '. Wurden die restlichen <b>' + L.eur(rest) + ' bar</b> bezahlt, z. B. als Anzahlung?', 'Ja, ' + L.eur(rest) + ' bar', { title: 'Rest bar bezahlt?', nein: 'Nein, als Differenz' }) : Promise.resolve(false);
+      var soll, passt, rest = 0;
+      /* Beleg noch in Fremdwährung: auf den abgebuchten Euro-Betrag umrechnen (stimmt der Ursprungsbetrag im Kontoauszug, ohne Rückfrage) */
+      var fw = L.fremdWaehrung(g), u = L.ursprung(b), umrechnen = Promise.resolve(false), quelle = 'kontoauszug';
+      if (fw && fw.offen && !andere.length) {
+        if (u && u.waehrung === fw.waehrung && Math.abs(u.betrag - fw.betrag) < 0.005) umrechnen = Promise.resolve(true);
+        else {
+          quelle = 'hand';
+          umrechnen = APP.bestaetigen('Der Beleg lautet auf <b>' + L.fmt(fw.betrag) + ' ' + h(fw.waehrung) + '</b>' + (u ? ', im Kontoauszug steht als Ursprungsbetrag ' + L.fmt(u.betrag) + ' ' + h(u.waehrung) : '') + '. Den abgebuchten Betrag <b>' + L.eur(summe) + '</b> als Euro-Betrag in den Beleg übernehmen?', 'Ja, ' + L.eur(summe) + ' übernehmen', { title: 'Beleg in ' + fw.waehrung, nein: 'Nein, nur zuordnen' });
+        }
+      }
+      var frage = umrechnen.then(function (ja) {
+        if (ja) return fremdAnwenden(g.gruppe, { eur: summe, waehrung: fw.waehrung, kurs: u && u.waehrung === fw.waehrung ? u.kurs : null, datum: b.datum, quelle: quelle });
+      }).then(function () {
+        g = L.gruppen(D.belege, function (x) { return x.gruppe === gid; })[0];
+        /* bis 5 Cent Unterschied ist Rundung (wie bei der Gegenprobe) */
+        soll = L.bankSoll(g); passt = L.passtBetrag(summe, soll);
+        /* weniger abgebucht als der Beleg: vielleicht wurde der Rest bar bezahlt (Anzahlung) */
+        rest = !passt && !L.barAnteil(g) && !(L.fremdWaehrung(g) || {}).offen && summe > 0 && summe < g.brutto ? L.r2(g.brutto - summe) : 0;
+        return rest ? APP.bestaetigen('Vom Konto gingen ' + L.eur(summe) + ' ab, der Beleg hat ' + L.eur(g.brutto) + '. Wurden die restlichen <b>' + L.eur(rest) + ' bar</b> bezahlt, z. B. als Anzahlung?', 'Ja, ' + L.eur(rest) + ' bar', { title: 'Rest bar bezahlt?', nein: 'Nein, als Differenz' }) : false;
+      });
       return frage.then(function (bar) {
         if (bar) { passt = true; return Promise.all(D.belege.filter(function (x) { return x.gruppe === g.gruppe; }).map(function (x) { return APP.upd('belege', { id: x.id }, { zahlung: 'bank', bar_anteil: rest }); })); }
       }).then(function () {
