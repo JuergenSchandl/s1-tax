@@ -434,7 +434,11 @@
     if (k.begruendung) t.push(h(k.begruendung));
     if (k.regel) t.push('<b>Regel:</b> ' + h(k.regel));
     var fremd = k.an_s1 === false && !g.storniert && !l.an_s1_ok && g.bestaetigt === false;
-    if (k.frage && !fremd) t.push('<b>Frage der App:</b> ' + h(k.frage));
+    /* Frage nach dem Euro-Betrag ist mit der Umrechnung laut Kontoauszug beantwortet */
+    var fw = L.fremdWaehrung(g), euroBeantwortet = fw && !fw.offen && k.frage && String(k.frage).indexOf(fw.waehrung) >= 0;
+    if (k.frage && !fremd && !euroBeantwortet) t.push('<b>Frage der App:</b> ' + h(k.frage));
+    if (fw && !fw.offen) t.push('<br><b>Fremdwährung:</b> Rechnung ' + h(L.fmt(fw.betrag) + ' ' + fw.waehrung) + ', als ' + h(L.eur(fw.eur)) + ' laut Kontoauszug' + (fw.bank_datum ? ' vom ' + L.datum(fw.bank_datum) : '') + ' gebucht.');
+    else if (fw && fw.offen) t.push('<br><b>Fremdwährung:</b> Der Betrag steht noch in ' + h(fw.waehrung) + '. Mit dem Kontoauszug rechnet die App ihn auf den abgebuchten Euro-Betrag um.');
     var fremdNote = fremd ? '<div class="note warn"><b>Diese Rechnung geht an ' + h(k.empfaenger || 'jemand anderen') + ', nicht an S1 Secure oder Jürgen Schandl.</b> Sie zählt deshalb vorerst nirgends mit.' +
       '<div class="chips" style="margin-top:8px"><button type="button" class="btn small danger" data-act="fremd-weg" data-g="' + g.gruppe + '">Falsch hineingezogen, entfernen</button><button type="button" class="btn small" data-act="fremd-ok" data-g="' + g.gruppe + '">Gehört doch zu S1 Secure</button></div></div>' : '';
     var dg = k.doppelt_gruppe && L.gruppen(D.belege, function (b) { return b.gruppe === k.doppelt_gruppe; })[0];
@@ -623,7 +627,7 @@
     var bks = D.bank.filter(function (x) { return x.beleg_gruppe === gruppe; });
     if (!g || g.storniert || !bks.length || !bks.some(function (x) { return x.art === 'differenz'; })) return Promise.resolve();
     var summe = L.r2(bks.reduce(function (n, x) { return n + Math.abs(L.n(x.betrag)); }, 0));
-    if (Math.abs(summe - L.bankSoll(g)) >= 0.005) return Promise.resolve();
+    if (!L.passtBetrag(summe, L.bankSoll(g))) return Promise.resolve();
     return Promise.all(bks.filter(function (x) { return x.art === 'differenz'; }).map(function (x) { return APP.upd('bank', { id: x.id }, { art: 'beleg', notiz: null }); }))
       .then(function () { APP.toast('Die Abbuchung passt jetzt zum Beleg, die Differenz ist weg.', { ok: true }); });
   }
