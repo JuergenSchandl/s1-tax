@@ -112,6 +112,7 @@
       var v = L.vorschau(D, j), b = v.bisher, y = v.jahr;
       var zeile = function (k, a, c, fett) { return '<tr' + (fett ? ' class="sum"' : '') + '><td>' + k + '</td><td class="r num">' + L.fmt(a) + '</td><td class="r num">' + L.fmt(c) + '</td></tr>'; };
       var ergebnis = y.differenz < 0 ? 'Voraussichtlich <b>' + L.eurRund(-y.differenz) + ' zurück</b>' : 'Voraussichtlich <b>' + L.eurRund(y.differenz) + ' Nachzahlung</b>';
+      var kest = L.kest(D, j), kestSatz = kest && kest.zuViel > 1 ? '<div class="s" style="margin-top:6px">Dazu aus dem Depot: grob geschätzt bis zu <b>' + L.eurRund(kest.zuViel) + '</b> KESt zurück über den Verlustausgleich (laut Steuerreporting, mit CNC klären).</div>' : '';
       return '<div class="top"><div><h1>Steuern und Termine</h1><div class="s">Steuernummer ' + h(st.stnr || '–') + ' · Abgabenkonto-Guthaben ' + L.eur(st.abgabenkonto_guthaben || 0) + (st.abgabenkonto_stand ? ' (Stand ' + L.datum(st.abgabenkonto_stand) + ')' : '') + '</div></div><div class="acts">' + APP.jahrWahl('steuer', j) + '<button type="button" class="btn" data-act="steuer-werte">Werte ändern</button></div></div>' +
         '<div class="tiles"><div class="tile"><span class="k">Kontostand ' + L.datum(r.kontostand.stand) + '</span><span class="v">' + L.eur(r.kontostand.betrag) + '</span><span class="u">laut N26-Auszug und Buchungen</span></div>' +
         '<div class="tile"><span class="k">Rücklage für Steuern</span><span class="v">' + L.eur(r.summe) + '</span><span class="u">' + r.posten.length + ' offene Posten in den nächsten Wochen</span></div>' +
@@ -120,7 +121,7 @@
         (r.posten.length ? r.posten.map(function (p) { return '<div class="item"><div class="grow"><span class="t">' + h(p.titel) + '</span><span class="s">fällig ' + L.datum(p.datum) + (p.hinweis ? ' · ' + h(p.hinweis) : '') + '</span></div><span class="amt">' + L.eur(p.betrag) + '</span></div>'; }).join('') : '<div class="empty">Nichts offen.</div>') + '</div></div>' +
         postKarte() +
         '<div class="card flat" style="margin-top:20px"><div class="head"><h2>Termine ' + j + '</h2></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Was</th><th class="r">Betrag</th><th>Status</th></tr></thead><tbody>' + tRows + '</tbody></table></div></div></div>' +
-        '<div class="narrow"><div class="card"><div class="head"><h2>Jahresvorschau ' + j + '</h2></div><div style="font-size:15px">' + ergebnis + ' bei der Einkommensteuer.</div>' +
+        '<div class="narrow"><div class="card"><div class="head"><h2>Jahresvorschau ' + j + '</h2></div><div style="font-size:15px">' + ergebnis + ' bei der Einkommensteuer.</div>' + kestSatz +
         '<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="r">bisher (' + v.monate + ' Mon.)</th><th class="r">aufs Jahr</th></tr></thead><tbody>' +
         zeile('Erlöse netto', b.erloese, y.erloese) + zeile('Ausgaben netto', -b.ausgaben, -y.ausgaben) + zeile('SVS-Beiträge', -b.svs, -y.svs) + (b.afa || y.afa ? zeile('Abschreibung Anlagen', -b.afa, -y.afa) : '') +
         (y.afaAuto ? zeile('Abschreibung Auto', -b.afaAuto, -y.afaAuto) : '') +
@@ -129,7 +130,8 @@
         zeile('Gewinn', b.gewinn, y.gewinn, true) + zeile('Grundfreibetrag 15 %', -b.gfb, -y.gfb) + (y.weitere ? zeile('Weitere Einkünfte', b.weitere, y.weitere) : '') + zeile('Einkommen', b.einkommen, y.einkommen, true) +
         zeile('Einkommensteuer', b.est, y.est) + zeile('Vorauszahlungen', -b.vz, -y.vz) + zeile('Differenz', b.differenz, y.differenz, true) + '</tbody></table></div>' +
         '<p class="s" style="margin:0">Schätzung mit dem Tarif ' + (L.TARIF[j] ? j : 'des letzten bekannten Jahres') + '. „Aufs Jahr“ rechnet den Monatsschnitt hoch.' + (y.pkwPrivat ? ' PKW-Privatanteil: ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' % von ' + L.eur(y.pkw) + ' PKW-Kosten im Jahr (Treibstoff, Service, Parken, Vignette, Versicherung' + (y.afaAuto ? ', Abschreibung' : '') + ') werden zum Gewinn dazugerechnet, so wie CNC es in der Einnahmen-Ausgaben-Rechnung macht.' : ' PKW-Privatanteil ist noch nicht eingetragen (Werte ändern).') + (y.afaAuto ? '' : ' Abschreibung des Autos: Kaufpreis und Kaufdatum unter „Werte ändern“ eintragen.') + (y.reisekosten ? ' Reisekosten laut deiner Liste' + (v.monate < 12 ? ' (aufs Jahr hochgerechnet, mindestens was schon in der Liste steht)' : '') + '.' : '') +
-        ' Ohne ' + (v.reiseListe ? '' : 'Taggelder, ') + (L.n((D.einst.steuer || {}).afa_vorjahre) > 0 ? '' : 'Abschreibung anderer Anlagen aus Vorjahren, ') + 'Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p></div>' + reiseKarte(j) + '</div></div>';
+        ' Ohne ' + (v.reiseListe ? '' : 'Taggelder, ') + (L.n((D.einst.steuer || {}).afa_vorjahre) > 0 ? '' : 'Abschreibung anderer Anlagen aus Vorjahren, ') + 'Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p>' +
+        '<div class="chips" style="margin-top:10px"><button type="button" class="btn small" data-go="paket/' + j + '">' + (y.reisekosten ? 'Reisekosten' : 'Reisekosten-Liste hochladen') + ' und Aktien im Jahrespaket</button></div></div></div></div>';
     }
   };
   /* Steuertermin (ESt-Vorauszahlung, SVS) von Hand als erledigt eintragen, z. B. wenn der Kontoauszug noch fehlt */
@@ -177,8 +179,10 @@
     var r = L.reisen(D, j), info = (D.einst.reiselisten || {})[j] || {};
     var kopf = '<div class="card" id="reisekosten" style="margin-top:20px"><div class="head"><h2>Reisekosten ' + j + '</h2></div>';
     if (!r.anzahl) {
-      return kopf + '<p class="s" style="margin-top:0">Lade deine Reisegebühren-Liste hoch (Excel mit Datum, Örtlichkeit, Zweck, Tagesgeld, Nächtigungsgeld). Die App übernimmt die Beträge, zählt die Summe in der Jahresvorschau als Ausgabe und legt die Liste unverändert ins Jahrespaket für CNC.</p>' +
-        '<button type="button" class="btn pri" data-act="reise-liste" data-j="' + j + '">Liste hochladen</button></div>';
+      var keine = D.hinweise && D.hinweise['reise:' + j];
+      return kopf + (keine ? '<p class="s" style="margin-top:0">Du hast bestätigt: keine Reisekosten für ' + j + '. <a href="#" data-act="hinweis-zurueck" data-k="reise:' + j + '">Doch welche?</a></p>'
+        : '<p class="s" style="margin-top:0">Lade deine Reisegebühren-Liste hoch (Excel mit Datum, Örtlichkeit, Zweck, Tagesgeld, Nächtigungsgeld). Die App übernimmt die Beträge, zählt die Summe in der Jahresvorschau als Ausgabe und legt die Liste unverändert ins Jahrespaket für CNC.</p>') +
+        '<div class="chips"><button type="button" class="btn' + (keine ? '' : ' pri') + '" data-act="reise-liste" data-j="' + j + '">Liste hochladen</button>' + (keine ? '' : '<button type="button" class="btn" data-act="hinweis-ok" data-k="reise:' + j + '">Habe keine</button>') + '</div></div>';
     }
     var item = function (t, v, fett) { return '<tr' + (fett ? ' class="sum"' : '') + '><td>' + t + '</td><td class="r num">' + L.eur(v) + '</td></tr>'; };
     return kopf + '<div class="tbl-wrap"><table class="tbl"><tbody>' + item('Tagesgeld', r.tagesgeld) + item('Nächtigungsgeld', r.naechtigung) + (r.ausland ? item('Ausland', r.ausland) : '') + item('Zusammen', r.summe, true) + '</tbody></table></div>' +
@@ -187,6 +191,7 @@
       (info.datei ? '<button type="button" class="btn small" data-act="reise-datei" data-j="' + j + '">Liste herunterladen</button>' : '') +
       '<button type="button" class="btn small" data-act="reise-liste" data-j="' + j + '">Neue Version hochladen</button></div></div>';
   }
+  APP.reiseKarte = reiseKarte;
   APP.A['reise-liste'] = function (el) {
     var j = +el.dataset.j, i = document.createElement('input');
     i.type = 'file'; i.accept = '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

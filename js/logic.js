@@ -684,10 +684,51 @@
     var sal = t.match(/Saldo Ertr(?:ä|ae)ge\s*\/\s*Verluste\s*(-?[\d.]+,\d{2})/i), kest = t.match(/abgef(?:ü|ue)hrte KESt\s*(-?[\d.]+,\d{2})/i);
     if (!sal || !kest) return null;
     var iso = function (d) { return d ? d.slice(6, 10) + '-' + d.slice(3, 5) + '-' + d.slice(0, 2) : null; };
-    var zr = t.match(/(\d{2}\.\d{2}\.\d{4})\s*bis\s*(\d{2}\.\d{2}\.\d{4})/), depot = t.match(/WERTPAPIERDEPOT\s*([\d-]{6,})/i);
+    var zr = t.match(/(\d{2}\.\d{2}\.\d{4})\s*bis\s*(\d{2}\.\d{2}\.\d{4})/);
     var sa = L.zahlAT(sal[1]), k = Math.abs(L.zahlAT(kest[1])), ohne = /kein automatischer KESt-Verlustausgleich/i.test(t);
-    return { saldo: sa, kest: k, von: zr ? iso(zr[1]) : null, bis: zr ? iso(zr[2]) : null, depot: depot ? depot[1] : null,
+    /* Depot- und Kontonummern werden bewusst nicht übernommen */
+    return { format: 'aufstellung', jahr: zr ? Number(zr[2].slice(6, 10)) : null, saldo: sa, kest: k, von: zr ? iso(zr[1]) : null, bis: zr ? iso(zr[2]) : null,
       ohneAusgleich: ohne, zuViel: ohne ? L.r2(Math.max(0, k - 0.275 * Math.max(0, sa))) : 0 };
+  };
+  /* Steuerreporting einer österreichischen Bank (Kennzahlen für die Beilage E 1kv), je Abschnitt
+     (Einzeldepots, Gemeinschaftsdepots, Konten) die „Weiteren Angaben zu verlustausgleichsfähigen Einkünften“:
+     noch nicht ausgeglichene Einkünfte, die KESt darauf, noch nicht ausgeglichene Verluste, abgeführte und erstattete KESt.
+     Schätzung: Verluste, die die Bank nicht ausgleichen durfte (Gemeinschaftsdepot), mindern über die Erklärung
+     die Einkünfte – bis zu 27,5 % davon kommen zurück, höchstens die KESt auf die Einkünfte. Depot- und Kontonummern bleiben draußen. */
+  L.steuerreporting = function (text) {
+    var t = String(text || '').replace(/\s+/g, ' ');
+    var jm = t.match(/Steuerreporting f(?:ü|ue)r (?:das (?:Kalender)?jahr )?(\d{4})/i);
+    if (!jm || !/Kennzahl\s*\d{3}/i.test(t)) return null;
+    var N = '(-?\\d{1,3}(?:\\.\\d{3})*,\\d{2})';
+    var zahl = function (s, res) { for (var i = 0; i < res.length; i++) { var m = s.match(new RegExp(res[i], 'i')); if (m) return L.zahlAT(m[1]); } return null; };
+    var teile = t.split(/Steuerreporting zu Ihren /i).slice(1).map(function (s) {
+      var art = /^Gemeinschaft/i.test(s) ? 'gemeinschaft' : /^Einzel\w*depot|^Einzelwertpapier/i.test(s) ? 'einzel' : /^Einzelkont|^Kont/i.test(s) ? 'konto' : 'andere';
+      return {
+        art: art,
+        einkuenfte: zahl(s, [N + '\\s*1988 ber(?:ü|ue)cksichtigte Eink(?:ü|ue)nfte', 'Eink(?:ü|ue)nfte(?:ü|ue)berhang\\)?:?\\s*' + N]),
+        kest: zahl(s, ['darauf entfallende Kapitalertrag(?:s)?teuer:?\\s*' + N]),
+        verluste: zahl(s, [N + '\\s*1988 ber(?:ü|ue)cksichtigte Verluste', 'Verlust(?:e)?(?:ü|ue)berhang\\)?:?\\s*' + N]),
+        kestVor: zahl(s, ['vor Verlustausgleich\\)?:?\\s*' + N]),
+        kestErstattet: zahl(s, ['Verlustausgleichs? erstatteten Kapitalertrag(?:s)?teuer:?\\s*' + N])
+      };
+    }).filter(function (x) { return x.art !== 'konto' && (x.einkuenfte !== null || x.verluste !== null); });
+    if (!teile.length) return null;
+    var sum = function (k) { return L.r2(teile.reduce(function (n, x) { return n + L.n(x[k]); }, 0)); };
+    var e = sum('einkuenfte'), v = sum('verluste'), k = sum('kest');
+    var ohne = teile.some(function (x) { return x.art === 'gemeinschaft' && (L.n(x.einkuenfte) > 0 || L.n(x.verluste) > 0); });
+    var vor = sum('kestVor');
+    /* Plausibilität: die KESt auf die Einkünfte kann nicht höher sein als die insgesamt abgeführte, und ohne Einkünfte gibt es keine */
+    var unsicher = (vor > 0 && k > vor + 0.01) || (k > 0 && e <= 0) || teile.some(function (x) { return x.einkuenfte === null && x.kest !== null; });
+    return { format: 'steuerreporting', unsicher: unsicher || undefined, jahr: Number(jm[1]), einkuenfte: e, verluste: v, saldo: L.r2(e - v), kest: k, kestVor: vor, kestErstattet: sum('kestErstattet'),
+      gemeinschaft: teile.some(function (x) { return x.art === 'gemeinschaft'; }), ohneAusgleich: ohne && v > 0 && e > 0,
+      zuViel: !unsicher && v > 0 && e > 0 ? L.r2(Math.min(k, Math.min(e, v) * 0.275)) : 0,
+      teile: teile.map(function (x) { return { art: x.art, einkuenfte: x.einkuenfte, verluste: x.verluste, kest: x.kest }; }) };
+  };
+  L.kestLesen = function (text) { return L.steuerreporting(text) || L.kestAufstellung(text); };
+  /* KESt-Angaben eines Jahres (zuletzt hochgeladenes Steuerreporting/Aufstellung) */
+  L.kest = function (D, jahr) {
+    var l = ((D.einst || {}).unterlagen || []).filter(function (u) { return u.jahr === jahr && u.kest; });
+    return l.length ? l[l.length - 1].kest : null;
   };
 
   /* ---------- Bankabgleich ---------- */
@@ -1332,6 +1373,17 @@
       if (mo && mo.abgeschlossen_am && (!mo.geprueft_am || mo.nach_pruefung_geaendert)) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + (mo.nach_pruefung_geaendert ? ' nach der Prüfung geändert' : ' noch nicht geprüft'), text: 'Kontrolle durch Dagmar' });
     }
     if (!(D.einst.firma || {}).iban) out.push({ prio: 4, ziel: 'einstellungen', titel: 'IBAN für die Rechnungen fehlt', text: 'Einmal in den Einstellungen eintragen.' });
+    /* Reisekosten-Liste und Steuerreporting für das Jahrespaket: erinnern, bis sie da sind oder Jürgen mit OK bestätigt, dass es keine gibt.
+       Reisekosten im Dezember und bis März für das Vorjahr; Steuerreporting (kommt von der Bank im Folgejahr) das ganze Jahr für das Vorjahr. */
+    var mon = +heute.slice(5, 7), quittiert = function (k) { return !!(D.hinweise && D.hinweise[k]); };
+    [[j, mon === 12], [j - 1, mon <= 3]].forEach(function (x) {
+      var y = x[0];
+      if (!x[1] || y < 2026 || L.reisen(D, y).anzahl || quittiert('reise:' + y)) return;
+      out.push({ prio: 3, ziel: 'paket:' + y, ok: 'reise:' + y, titel: 'Reisekosten-Liste ' + y + ' fehlt', text: 'Für die Jahresvorschau und das Jahrespaket. Keine Reisen? Dann auf OK tippen.' });
+    });
+    var yk = j - 1;
+    if (yk >= 2025 && !quittiert('kest:' + yk) && !((D.einst.unterlagen || []).some(function (u) { return u.jahr === yk && (u.kest || u.art === 'kest'); })))
+      out.push({ prio: 3, ziel: 'paket:' + yk, ok: 'kest:' + yk, titel: 'Steuerreporting ' + yk + ' der Bank fehlt', text: 'Für den Verlustausgleich beim Depot. Kein Depot oder keine Aufstellung? Dann auf OK tippen.' });
     out.sort(function (a, b) { return a.prio - b.prio; });
     return out;
   };
