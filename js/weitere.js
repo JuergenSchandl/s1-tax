@@ -149,7 +149,7 @@
         var dat = gr.filter(function (g) { return g.datei; }).length, unk = gr.filter(function (g) { return g.status === 'unklar'; }).length;
         rows += '<tr class="click" data-go="monat/' + j + '-' + m + '"><td>' + L.MONATE[m] + '</td><td class="r num">' + gr.length + '</td><td class="r num hm">' + dat + '</td><td>' + (mo && mo.abgeschlossen_am ? '<span class="chip blue">abgeschlossen</span>' : gr.length ? '<span class="chip">offen</span>' : '') + '</td><td>' + (mo && mo.geprueft_am ? '<span class="chip ' + (mo.nach_pruefung_geaendert ? 'warn' : 'ok') + '">geprüft</span>' : '') + '</td><td>' + (unk ? '<span class="chip warn">' + unk + ' unklar</span>' : '') + '</td></tr>';
       }
-      return '<div class="top"><div><h1>Jahrespaket ' + j + ' für CNC</h1><div class="s">Alles, was CNC für den Jahresabschluss braucht, in einer ZIP-Datei: 12 Monats-Excel im bisherigen Format, alle Belege, Kontoauszüge, Rechnungsnummern, die Frageliste und die Unterlagen für die Steuererklärung.</div></div><div class="acts">' + APP.jahrWahl('paket', j) + '</div></div>' +
+      return '<div class="top"><div><h1>Jahrespaket ' + j + ' für CNC</h1><div class="s">Alles, was CNC für den Jahresabschluss braucht, in einer ZIP-Datei: 12 Monats-Excel im bisherigen Format, alle Belege, Kontoauszüge, Rechnungsnummern, die Frageliste, deine Reisekosten-Liste und die Unterlagen für die Steuererklärung.</div></div><div class="acts">' + APP.jahrWahl('paket', j) + '</div></div>' +
         '<div class="card"><div class="chips"><button type="button" class="btn pri" data-act="paket" data-j="' + j + '" data-was="alles">Alles als ZIP</button><button type="button" class="btn" data-act="paket" data-j="' + j + '" data-was="excel">Nur die 12 Excel-Dateien</button><button type="button" class="btn" data-act="paket" data-j="' + j + '" data-was="fragen">Frageliste</button><button type="button" class="btn" data-act="rn-excel">Rechnungsnummern.xlsx</button></div><div id="paket-stand" class="s"></div></div>' +
         unterlagenKarte(j) +
         '<div class="card flat"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Monat</th><th class="r">Belege</th><th class="r hm">mit Datei</th><th>Abschluss</th><th>Prüfung</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
@@ -230,6 +230,8 @@
         });
         ar.forEach(function (a) { p = p.then(function () { stand('Dateien: ' + (++n) + ' von ' + total); return APP.herunterladen('rechnungen', a.datei); }).then(function (b) { zip.file('Ausgangsrechnungen/Re_' + String(a.nr).replace('/', '-') + '_' + a.kunde.replace(/[^\wÄÖÜäöüß.-]+/g, '-') + '.pdf', b); }); });
         az.forEach(function (x) { p = p.then(function () { stand('Dateien: ' + (++n) + ' von ' + total); return APP.herunterladen('belege', x); }).then(function (b) { zip.file('Kontoauszuege/' + x.split('/').pop(), b); }); });
+        var rl = (D.einst.reiselisten || {})[j];
+        if (rl && rl.datei) p = p.then(function () { stand('Reisekosten-Liste …'); return APP.herunterladen('belege', rl.datei); }).then(function (b) { zip.file('Reisekosten/' + String(rl.name || ('Reisekosten-' + j + '.xlsx')).replace(/[\\/:*?"<>|]+/g, '-'), b); });
         var namen = {};
         unterlagen(j).forEach(function (u) {
           var nm = String(u.name || 'Unterlage').replace(/[\\/:*?"<>|]+/g, '-'), i = 1;
