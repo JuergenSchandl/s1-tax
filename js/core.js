@@ -6,10 +6,10 @@
   var CFG = window.S1_CONFIG || {};
   var L = window.L;
   var APP = window.APP = {
-    VERSION: '2026.12.02b',
+    VERSION: '2026.12.02c',
     CFG: CFG,
     sb: null,
-    D: { belege: [], bank: [], ausgang: [], kunden: [], monate: [], einst: {}, fragen: [], hinweise: {}, members: [] },
+    D: { belege: [], bank: [], ausgang: [], kunden: [], monate: [], einst: {}, fragen: [], hinweise: {}, members: [], reisen: [] },
     S: { view: 'uebersicht', arg: '', me: null, online: navigator.onLine, geladen: false, laedt: false, q: '' },
     V: {}, A: {}
   };
@@ -149,10 +149,10 @@
   };
 
   /* ---------- Datenbank ---------- */
-  var KEYS = { belege: ['id'], bank: ['id'], ausgang: ['id'], kunden: ['id'], monate: ['jahr', 'monat'], fragen: ['id'], einstellungen: ['key'], hinweise: ['key'] };
+  var KEYS = { belege: ['id'], bank: ['id'], ausgang: ['id'], kunden: ['id'], monate: ['jahr', 'monat'], fragen: ['id'], einstellungen: ['key'], hinweise: ['key'], reisen: ['id'] };
   function zahlen(table, r) {
     if (!r) return r;
-    ['netto', 'ust', 'brutto', 'steuersatz', 'betrag', 'bezahlt_betrag', 'uva_zahllast', 'uva_bezahlt'].forEach(function (k) { if (r[k] !== null && r[k] !== undefined && typeof r[k] === 'string') r[k] = Number(r[k]); });
+    ['netto', 'ust', 'brutto', 'steuersatz', 'betrag', 'bezahlt_betrag', 'uva_zahllast', 'uva_bezahlt', 'tagesgeld', 'naechtigung', 'ausland', 'stunden'].forEach(function (k) { if (r[k] !== null && r[k] !== undefined && typeof r[k] === 'string') r[k] = Number(r[k]); });
     return r;
   }
   /* als Post vom Amt abgelegt oder falsch hineingezogen: bleibt storniert in der Datenbank, die App zeigt ihn nicht */
@@ -166,7 +166,7 @@
     if (table === 'belege') { var weg = rows.filter(APP.istPost); weg.forEach(APP.merkeAusgeblendet); if (weg.length) { D.belege = D.belege.filter(function (x) { return !weg.some(function (w) { return w.id === x.id; }); }); rows = rows.filter(function (r) { return !APP.istPost(r); }); } }
     if (table === 'einstellungen') { rows.forEach(function (r) { D.einst[r.key] = r.value; }); return; }
     if (table === 'hinweise') { rows.forEach(function (r) { D.hinweise[r.key] = r; }); return; }
-    var list = D[table], k = KEYS[table];
+    var list = D[table] = D[table] || [], k = KEYS[table];
     rows.forEach(function (r) {
       zahlen(table, r);
       var i = list.findIndex(function (x) { return k.every(function (f) { return x[f] === r[f]; }); });
@@ -207,7 +207,7 @@
     return Promise.all([
       alle('belege', ['jahr', 'monat', 'nr', 'datum']), alle('bank', ['datum', 'schluessel']), alle('ausgang', ['jahr', 'laufnr']),
       alle('kunden', ['kurz']), alle('monate', ['jahr', 'monat']), alle('einstellungen'), alle('fragen', ['created_at']),
-      alle('hinweise'), alle('members')
+      alle('hinweise'), alle('members'), alle('reisen', ['datum'])
     ]).then(function (r) {
       APP.ausgeblendet = {};
       D.belege = r[0].filter(function (x) { if (APP.istPost(x)) { APP.merkeAusgeblendet(x); return false; } return true; }).map(function (x) { return zahlen('belege', x); });
@@ -217,6 +217,7 @@
       D.einst = {}; r[5].forEach(function (x) { D.einst[x.key] = x.value; });
       D.fragen = r[6]; D.hinweise = {}; r[7].forEach(function (x) { D.hinweise[x.key] = x; });
       D.members = r[8];
+      D.reisen = r[9].map(function (x) { return zahlen('reisen', x); });
       S.geladen = true; S.laedt = false; S.stand = Date.now();
       try { localStorage.setItem('s1tax:cache', JSON.stringify({ t: S.stand, D: D })); } catch (e) { /* zu groß oder privat */ }
     }, function (e) { S.laedt = false; throw e; });

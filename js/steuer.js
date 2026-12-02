@@ -124,10 +124,12 @@
         '<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="r">bisher (' + v.monate + ' Mon.)</th><th class="r">aufs Jahr</th></tr></thead><tbody>' +
         zeile('Erlöse netto', b.erloese, y.erloese) + zeile('Ausgaben netto', -b.ausgaben, -y.ausgaben) + zeile('SVS-Beiträge', -b.svs, -y.svs) + (b.afa || y.afa ? zeile('Abschreibung Anlagen', -b.afa, -y.afa) : '') +
         (y.afaAuto ? zeile('Abschreibung Auto', -b.afaAuto, -y.afaAuto) : '') +
+        (y.reisekosten ? zeile('Reisekosten (Tages- und Nächtigungsgeld)', -b.reisekosten, -y.reisekosten) : '') +
         (y.pkwPrivat ? zeile('PKW-Privatanteil ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' %', b.pkwPrivat, y.pkwPrivat) : '') +
         zeile('Gewinn', b.gewinn, y.gewinn, true) + zeile('Grundfreibetrag 15 %', -b.gfb, -y.gfb) + (y.weitere ? zeile('Weitere Einkünfte', b.weitere, y.weitere) : '') + zeile('Einkommen', b.einkommen, y.einkommen, true) +
         zeile('Einkommensteuer', b.est, y.est) + zeile('Vorauszahlungen', -b.vz, -y.vz) + zeile('Differenz', b.differenz, y.differenz, true) + '</tbody></table></div>' +
-        '<p class="s" style="margin:0">Schätzung mit dem Tarif ' + (L.TARIF[j] ? j : 'des letzten bekannten Jahres') + '. „Aufs Jahr“ rechnet den Monatsschnitt hoch.' + (y.pkwPrivat ? ' PKW-Privatanteil: ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' % von ' + L.eur(y.pkw) + ' PKW-Kosten im Jahr (Treibstoff, Service, Parken, Vignette, Versicherung' + (y.afaAuto ? ', Abschreibung' : '') + ') werden zum Gewinn dazugerechnet, so wie CNC es in der Einnahmen-Ausgaben-Rechnung macht.' : ' PKW-Privatanteil ist noch nicht eingetragen (Werte ändern).') + (y.afaAuto ? '' : ' Abschreibung des Autos: Kaufpreis und Kaufdatum unter „Werte ändern“ eintragen.') + ' Ohne Taggelder' + (L.n((D.einst.steuer || {}).afa_vorjahre) > 0 ? '' : ', Abschreibung anderer Anlagen aus Vorjahren') + ', Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p></div></div></div>';
+        '<p class="s" style="margin:0">Schätzung mit dem Tarif ' + (L.TARIF[j] ? j : 'des letzten bekannten Jahres') + '. „Aufs Jahr“ rechnet den Monatsschnitt hoch.' + (y.pkwPrivat ? ' PKW-Privatanteil: ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' % von ' + L.eur(y.pkw) + ' PKW-Kosten im Jahr (Treibstoff, Service, Parken, Vignette, Versicherung' + (y.afaAuto ? ', Abschreibung' : '') + ') werden zum Gewinn dazugerechnet, so wie CNC es in der Einnahmen-Ausgaben-Rechnung macht.' : ' PKW-Privatanteil ist noch nicht eingetragen (Werte ändern).') + (y.afaAuto ? '' : ' Abschreibung des Autos: Kaufpreis und Kaufdatum unter „Werte ändern“ eintragen.') + (y.reisekosten ? ' Reisekosten laut deiner Liste' + (v.monate < 12 ? ' (aufs Jahr hochgerechnet, mindestens was schon in der Liste steht)' : '') + '.' : '') +
+        ' Ohne ' + (v.reiseListe ? '' : 'Taggelder, ') + (L.n((D.einst.steuer || {}).afa_vorjahre) > 0 ? '' : 'Abschreibung anderer Anlagen aus Vorjahren, ') + 'Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p></div>' + reiseKarte(j) + '</div></div>';
     }
   };
   /* Steuertermin (ESt-Vorauszahlung, SVS) von Hand als erledigt eintragen, z. B. wenn der Kontoauszug noch fehlt */
@@ -170,6 +172,83 @@
     };
   };
   /* Post von Finanzamt und SVS: wird beim Hochladen erkannt und hier abgelegt */
+  /* ---------- Reisekosten: eigene Excel-Liste (Reisegebühren) ---------- */
+  function reiseKarte(j) {
+    var r = L.reisen(D, j), info = (D.einst.reiselisten || {})[j] || {};
+    var kopf = '<div class="card" id="reisekosten" style="margin-top:20px"><div class="head"><h2>Reisekosten ' + j + '</h2></div>';
+    if (!r.anzahl) {
+      return kopf + '<p class="s" style="margin-top:0">Lade deine Reisegebühren-Liste hoch (Excel mit Datum, Örtlichkeit, Zweck, Tagesgeld, Nächtigungsgeld). Die App übernimmt die Beträge, zählt die Summe in der Jahresvorschau als Ausgabe und legt die Liste unverändert ins Jahrespaket für CNC.</p>' +
+        '<button type="button" class="btn pri" data-act="reise-liste" data-j="' + j + '">Liste hochladen</button></div>';
+    }
+    var item = function (t, v, fett) { return '<tr' + (fett ? ' class="sum"' : '') + '><td>' + t + '</td><td class="r num">' + L.eur(v) + '</td></tr>'; };
+    return kopf + '<div class="tbl-wrap"><table class="tbl"><tbody>' + item('Tagesgeld', r.tagesgeld) + item('Nächtigungsgeld', r.naechtigung) + (r.ausland ? item('Ausland', r.ausland) : '') + item('Zusammen', r.summe, true) + '</tbody></table></div>' +
+      '<p class="s">' + r.tage + ' Reisetage' + (r.anzahl !== r.tage ? ' (' + r.anzahl + ' Zeilen)' : '') + (info.name ? ' · „' + h(info.name) + '“' : '') + (info.am ? ' vom ' + L.datum(info.am) : '') + '. Zählt als Ausgabe in der Jahresvorschau und kommt ins Jahrespaket.</p>' +
+      '<div class="chips"><button type="button" class="btn small" data-act="reise-zeilen" data-j="' + j + '">Zeilen ansehen</button>' +
+      (info.datei ? '<button type="button" class="btn small" data-act="reise-datei" data-j="' + j + '">Liste herunterladen</button>' : '') +
+      '<button type="button" class="btn small" data-act="reise-liste" data-j="' + j + '">Neue Version hochladen</button></div></div>';
+  }
+  APP.A['reise-liste'] = function (el) {
+    var j = +el.dataset.j, i = document.createElement('input');
+    i.type = 'file'; i.accept = '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    i.onchange = function () {
+      var f = i.files && i.files[0]; if (!f) return;
+      if (/\.xls$/i.test(f.name)) { APP.fehler(new Error('„' + f.name + '“ ist im alten Excel-Format (.xls). Bitte in Excel als .xlsx speichern und noch einmal hochladen.')); return; }
+      APP.modal({ title: 'Reisekosten ' + j, body: '<p><span class="spin"></span> ' + h(f.name) + ' wird gelesen …</p>' });
+      APP.xlsxLesen(f).then(function (bl) {
+        var res = L.reiseListe(bl, j);
+        if (!res) throw new Error('In „' + f.name + '“ steht keine Kopfzeile mit „Datum“ und „Tagesgeld“. Ist das die Reisegebühren-Liste?');
+        S.reiseNeu = { j: j, datei: f, res: res };
+        var alt = L.reisen(D, j), info = (D.einst.reiselisten || {})[j] || {};
+        var z = function (k, v) { return '<tr><td>' + k + '</td><td class="r num">' + L.eur(v) + '</td></tr>'; };
+        var body = '<p style="margin-top:0">Aus „' + h(f.name) + '“' + (res.blatt ? ' (Blatt „' + h(res.blatt) + '“)' : '') + ': <b>' + res.tage + ' Reisetage</b> ' + j + (res.zeilen.length !== res.tage ? ' in ' + res.zeilen.length + ' Zeilen' : '') + '.</p>' +
+          '<div class="tbl-wrap"><table class="tbl"><tbody>' + z('Tagesgeld', res.tagesgeld) + z('Nächtigungsgeld', res.naechtigung) + (res.ausland ? z('Ausland', res.ausland) : '') + '<tr class="sum"><td>Zusammen</td><td class="r num">' + L.eur(res.summe) + '</td></tr></tbody></table></div>' +
+          (res.summeStimmt ? '<p class="s">✓ Die Summenzeile der Liste stimmt mit den einzelnen Zeilen überein.</p>' : '') +
+          (res.fehler.length ? '<div class="card" style="background:#FDECEA;padding:12px"><b>Diese Zeilen kann die App nicht lesen und übernimmt sie nicht:</b><ul style="margin:6px 0 0 18px;padding:0">' + res.fehler.slice(0, 12).map(function (x) { return '<li>' + h(x) + '</li>'; }).join('') + (res.fehler.length > 12 ? '<li>… und ' + (res.fehler.length - 12) + ' weitere</li>' : '') + '</ul></div>' : '') +
+          (res.hinweise.length ? '<div class="card" style="background:#FFF4E0;padding:12px">' + res.hinweise.map(function (x) { return '<p style="margin:0 0 4px">' + h(x) + '</p>'; }).join('') + '</div>' : '') +
+          (alt.anzahl ? '<p class="s">Ersetzt die bisherige Liste' + (info.name ? ' „' + h(info.name) + '“' : '') + (info.am ? ' vom ' + L.datum(info.am) : '') + ' (' + alt.tage + ' Reisetage, ' + L.eur(alt.summe) + '). Die alten Zeilen bleiben im Protokoll.</p>' : '');
+        APP.modal({
+          title: 'Reisekosten ' + j + ' übernehmen', body: body,
+          foot: '<button type="button" class="btn" data-act="schliessen">Abbrechen</button>' + (res.zeilen.length ? '<button type="button" class="btn pri" data-act="reise-liste-ok" data-busy="Wird übernommen">' + (res.fehler.length ? 'Ohne diese Zeilen übernehmen' : 'Übernehmen') + '</button>' : '')
+        });
+      }).catch(function (e) { APP.schliessen(); APP.fehler(e); });
+    };
+    i.click();
+  };
+  APP.A['reise-liste-ok'] = function (el) {
+    var x = S.reiseNeu; if (!x) return;
+    APP.lauf(el, function () {
+      var j = x.j, f = x.datei, res = x.res, pfad = 'reisen/' + j + '/' + APP.uuid() + (/\.xlsm$/i.test(f.name) ? '.xlsm' : '.xlsx');
+      var alt = (D.reisen || []).filter(function (r) { return r.jahr === j && !r.storniert; }).map(function (r) { return r.id; });
+      var rows = res.zeilen.map(function (z) {
+        return { jahr: +z.datum.slice(0, 4), monat: +z.datum.slice(5, 7), datum: z.datum, ort: z.ort, zweck: z.zweck || '', tagesgeld: z.tagesgeld, naechtigung: z.naechtigung, ausland: z.ausland, quelle: 'liste', datei: pfad };
+      });
+      /* erst die Datei, dann die neuen Zeilen, zuletzt die alten stornieren: so fehlt nie etwas */
+      return APP.hochladen('belege', pfad, f, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        .then(function () { return APP.ins('reisen', rows); })
+        .then(function () { return alt.length ? APP.upd('reisen', { id: alt }, { storniert: true, storno_grund: 'durch neue Liste ersetzt: ' + f.name }) : null; })
+        .then(function () {
+          var rl = Object.assign({}, D.einst.reiselisten || {});
+          rl[j] = { datei: pfad, name: f.name, am: L.heute(), von: APP.ich(), tage: res.tage, summe: res.summe };
+          return APP.einstellung('reiselisten', rl);
+        })
+        .then(function () { S.reiseNeu = null; APP.schliessen(); APP.ok('Reisekosten ' + j + ' übernommen: ' + res.tage + ' Reisetage, ' + L.eur(res.summe) + '.'); APP.render(); });
+    });
+  };
+  APP.A['reise-zeilen'] = function (el) {
+    var j = +el.dataset.j, r = L.reisen(D, j);
+    APP.modal({
+      title: 'Reisekosten ' + j, wide: true,
+      body: '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Örtlichkeit</th><th>Zweck</th><th class="r">Tagesgeld</th><th class="r">Nächtigung</th>' + (r.ausland ? '<th class="r">Ausland</th>' : '') + '</tr></thead><tbody>' +
+        r.liste.map(function (x) { return '<tr><td class="num">' + L.datum(x.datum) + '</td><td>' + h(x.ort) + '</td><td>' + h(x.zweck || '') + '</td><td class="r num">' + (x.tagesgeld ? L.fmt(x.tagesgeld) : '') + '</td><td class="r num">' + (x.naechtigung ? L.fmt(x.naechtigung) : '') + '</td>' + (r.ausland ? '<td class="r num">' + (x.ausland ? L.fmt(x.ausland) : '') + '</td>' : '') + '</tr>'; }).join('') +
+        '<tr class="sum"><td colspan="3">Summe</td><td class="r num">' + L.fmt(r.tagesgeld) + '</td><td class="r num">' + L.fmt(r.naechtigung) + '</td>' + (r.ausland ? '<td class="r num">' + L.fmt(r.ausland) + '</td>' : '') + '</tr></tbody></table></div>'
+    });
+  };
+  APP.A['reise-datei'] = function (el) {
+    var j = +el.dataset.j, info = (D.einst.reiselisten || {})[j];
+    if (!info || !info.datei) return;
+    APP.lauf(el, function () { return APP.herunterladen('belege', info.datei).then(function (b) { APP.speichernUnter(b, info.name || ('Reisekosten-' + j + '.xlsx')); }); });
+  };
+
   function postKarte() {
     var gesehen = {};
     var liste = (D.einst.unterlagen || []).filter(function (u) { if (u.art !== 'behoerde' || gesehen[u.pfad]) return false; gesehen[u.pfad] = 1; return true; })

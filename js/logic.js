@@ -572,16 +572,108 @@
     });
     var f = 12 / letzt, st = D.einst.steuer || {}, pp = Math.max(0, Math.min(100, L.n(st.pkw_privat)));
     var autoAfa = L.pkwAfa(st, jahr);
-    function rechne(e, a, s, an, kfz, afaAuto) {
+    /* Reisekosten laut eigener Reisegebühren-Liste (Tages- und Nächtigungsgeld): bis zum letzten Auszugsmonat;
+       aufs Jahr hochgerechnet, mindestens aber alles, was schon in der Liste steht */
+    var rk = L.reisen(D, jahr), rkBisher = 0;
+    rk.liste.forEach(function (r) { if (r.monat <= letzt) rkBisher += L.reiseBetrag(r); });
+    var rkJahr = Math.max(rkBisher * f, rk.summe);
+    function rechne(e, a, s, an, kfz, afaAuto, reise) {
       var pkwPrivat = L.r2((kfz + afaAuto) * pp / 100);
-      var gewinn = L.r2(e - a - s - an - afaAuto + pkwPrivat), gfb = gewinn > 0 ? L.r2(Math.min(gewinn, 33000) * 0.15) : 0;
+      var gewinn = L.r2(e - a - s - an - afaAuto - reise + pkwPrivat), gfb = gewinn > 0 ? L.r2(Math.min(gewinn, 33000) * 0.15) : 0;
       var weitere = L.n(st.weitere_einkuenfte), eink = Math.max(0, L.r2(gewinn - gfb + weitere));
       var est = L.est(eink, jahr), vz = L.n(st.est_vz_jahr);
-      return { erloese: L.r2(e), ausgaben: L.r2(a), svs: L.r2(s), afa: L.r2(an), afaAuto: L.r2(afaAuto), pkw: L.r2(kfz + afaAuto), pkwProzent: pp, pkwPrivat: pkwPrivat, gewinn: gewinn, gfb: gfb, weitere: weitere, einkommen: eink, est: est, vz: vz, differenz: L.r2(est - vz) };
+      return { erloese: L.r2(e), ausgaben: L.r2(a), svs: L.r2(s), afa: L.r2(an), afaAuto: L.r2(afaAuto), reisekosten: L.r2(reise), pkw: L.r2(kfz + afaAuto), pkwProzent: pp, pkwPrivat: pkwPrivat, gewinn: gewinn, gfb: gfb, weitere: weitere, einkommen: eink, est: est, vz: vz, differenz: L.r2(est - vz) };
     }
     /* Abschreibung anderer Anlagen aus Vorjahren (laut Anlagenverzeichnis der CNC, z. B. EDV 2025) */
     var av = Math.max(0, L.n(st.afa_vorjahre));
-    return { monate: letzt, afaVorjahre: av, bisher: rechne(erl, aus, svs, anl + av * letzt / 12, pkw, autoAfa * letzt / 12), jahr: rechne(erl * f, aus * f, svs * f, anl + av, pkw * f, autoAfa) };
+    return { monate: letzt, afaVorjahre: av, reiseListe: rk.anzahl > 0, bisher: rechne(erl, aus, svs, anl + av * letzt / 12, pkw, autoAfa * letzt / 12, rkBisher), jahr: rechne(erl * f, aus * f, svs * f, anl + av, pkw * f, autoAfa, rkJahr) };
+  };
+
+  /* ---------- Reisekosten: Jürgens eigene Excel-Liste (Reisegebühren, wie bisher für die CNC) ----------
+     Die App rechnet nichts nach, sie übernimmt die Beträge der Liste. Zählen in der Jahresvorschau als Betriebsausgabe
+     (keine Vorsteuer, keine Abbuchung). Die Liste selbst kommt unverändert ins Jahrespaket. */
+  L.reiseBetrag = function (r) { return L.r2(L.n(r.tagesgeld) + L.n(r.naechtigung) + L.n(r.ausland)); };
+  L.reisen = function (D, jahr) {
+    var liste = (D.reisen || []).filter(function (r) { return !r.storniert && r.jahr === jahr; })
+      .sort(function (a, b) { return String(a.datum).localeCompare(String(b.datum)) || String(a.ort).localeCompare(String(b.ort)); });
+    var out = { liste: liste, anzahl: liste.length, tage: 0, tagesgeld: 0, naechtigung: 0, ausland: 0, summe: 0, monate: {} }, tage = {};
+    liste.forEach(function (r) {
+      tage[r.datum] = 1;
+      out.tagesgeld += L.n(r.tagesgeld); out.naechtigung += L.n(r.naechtigung); out.ausland += L.n(r.ausland);
+      out.monate[r.monat] = L.r2((out.monate[r.monat] || 0) + L.reiseBetrag(r));
+    });
+    out.tage = Object.keys(tage).length;
+    out.tagesgeld = L.r2(out.tagesgeld); out.naechtigung = L.r2(out.naechtigung); out.ausland = L.r2(out.ausland);
+    out.summe = L.r2(out.tagesgeld + out.naechtigung + out.ausland);
+    return out;
+  };
+  /* Datum aus einer Excel-Zelle: Seriennummer (Tage seit 30.12.1899) oder Text wie 02.01.2026 */
+  L.excelDatum = function (v) {
+    if (typeof v === 'number' && v > 20000 && v < 80000) {
+      var d = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000);
+      return d.getUTCFullYear() + '-' + L.p2(d.getUTCMonth() + 1) + '-' + L.p2(d.getUTCDate());
+    }
+    if (typeof v === 'string') return L.isoAus(v.trim().replace(/\s+/g, '').replace(/\.$/, '').replace(/^(\d{1,2}\.\d{1,2})$/, '$1.'));
+    return '';
+  };
+  /* Liste lesen: blaetter = [{name, rows: [[Zelle A, B, …], …]}] (APP.xlsxLesen). Sucht die Kopfzeile
+     (Datum, Örtlichkeit, Zweck, Tagesgeld, Nächtigungsgeld, Ausland), liest alle Zeilen bis „Summe“ und prüft die Summe der Liste. */
+  L.reiseListe = function (blaetter, jahr) {
+    var SP = { datum: /^datum$/i, ort: /^(ö|oe|o)rtlichkeit|^ort\b|^reiseziel|^ziel\b/i, zweck: /^zweck|^anlass|^grund/i, tagesgeld: /^tag(es)?geld|^taggeld|^di(ä|ae)ten/i,
+      naechtigung: /^n(ä|ae)chtigung|^(ü|ue)bernachtung/i, ausland: /^ausland/i, km: /kilometer|km-?geld/i };
+    var txt = function (v) { return v === null || v === undefined ? '' : typeof v === 'object' ? '' : String(v).trim(); };
+    var betrag = function (v) {
+      if (v === null || v === undefined || v === '') return 0;
+      if (typeof v === 'number') return L.r2(v);
+      if (typeof v === 'object') return NaN;
+      var x = L.parse(String(v).replace(/[^\d,.\-−]/g, ''));
+      return isFinite(x) ? L.r2(x) : NaN;
+    };
+    for (var bi = 0; bi < (blaetter || []).length; bi++) {
+      var bl = blaetter[bi], rows = bl.rows || [], kopf = -1, sp = {};
+      for (var i = 0; i < Math.min(rows.length, 40) && kopf < 0; i++) {
+        var r = rows[i] || [], m = {};
+        r.forEach(function (c, ci) { var t = txt(c); Object.keys(SP).forEach(function (k) { if (m[k] === undefined && t && SP[k].test(t)) m[k] = ci; }); });
+        if (m.datum !== undefined && m.tagesgeld !== undefined) { kopf = i; sp = m; }
+      }
+      if (kopf < 0) continue;
+      var out = { blatt: bl.name, zeilen: [], fehler: [], hinweise: [], andereJahre: 0, summeListe: null, kmGeld: 0 };
+      for (var z = kopf + 1; z < rows.length; z++) {
+        var row = rows[z] || [], erste = row.filter(function (c) { return txt(c) !== ''; })[0];
+        if (erste === undefined && !row.some(function (c) { return c && typeof c === 'object'; })) continue;
+        if (/^(summe|gesamt)/i.test(txt(erste))) {
+          var sl = { tagesgeld: betrag(row[sp.tagesgeld]), naechtigung: sp.naechtigung !== undefined ? betrag(row[sp.naechtigung]) : 0, ausland: sp.ausland !== undefined ? betrag(row[sp.ausland]) : 0 };
+          if ([sl.tagesgeld, sl.naechtigung, sl.ausland].every(isFinite)) out.summeListe = sl;
+          break;
+        }
+        var datum = L.excelDatum(row[sp.datum]), nr = z + 1;
+        var x = { zeile: nr, datum: datum, ort: sp.ort !== undefined ? txt(row[sp.ort]) : '', zweck: sp.zweck !== undefined ? txt(row[sp.zweck]) : '',
+          tagesgeld: betrag(row[sp.tagesgeld]), naechtigung: sp.naechtigung !== undefined ? betrag(row[sp.naechtigung]) : 0, ausland: sp.ausland !== undefined ? betrag(row[sp.ausland]) : 0 };
+        if (sp.km !== undefined) { var kg = betrag(row[sp.km]); if (kg > 0) out.kmGeld = L.r2(out.kmGeld + kg); }
+        var leer = !x.tagesgeld && !x.naechtigung && !x.ausland;
+        if (!datum) { if (!leer || x.ort) out.fehler.push('Zeile ' + nr + ': Datum fehlt oder ist nicht lesbar' + (txt(row[sp.datum]) ? ' („' + txt(row[sp.datum]) + '“)' : '') + '.'); continue; }
+        if (![x.tagesgeld, x.naechtigung, x.ausland].every(isFinite)) { out.fehler.push('Zeile ' + nr + ' (' + L.datum(datum) + '): Betrag nicht lesbar.'); continue; }
+        if (x.tagesgeld < 0 || x.naechtigung < 0 || x.ausland < 0) { out.fehler.push('Zeile ' + nr + ' (' + L.datum(datum) + '): negativer Betrag.'); continue; }
+        if (leer) continue;
+        if (!x.ort) x.ort = x.zweck || 'ohne Ort';
+        if (jahr && Number(datum.slice(0, 4)) !== jahr) { out.andereJahre++; continue; }
+        out.zeilen.push(x);
+      }
+      var s = { tagesgeld: 0, naechtigung: 0, ausland: 0 };
+      out.zeilen.forEach(function (x) { s.tagesgeld += x.tagesgeld; s.naechtigung += x.naechtigung; s.ausland += x.ausland; });
+      out.tagesgeld = L.r2(s.tagesgeld); out.naechtigung = L.r2(s.naechtigung); out.ausland = L.r2(s.ausland);
+      out.summe = L.r2(out.tagesgeld + out.naechtigung + out.ausland);
+      out.tage = Object.keys(out.zeilen.reduce(function (o, x) { o[x.datum] = 1; return o; }, {})).length;
+      /* Gegenprobe: Summenzeile der Liste gegen die einzelnen Zeilen (nur wenn alle Zeilen im gewählten Jahr liegen) */
+      if (out.summeListe && !out.andereJahre && !out.fehler.length) {
+        out.summeStimmt = ['tagesgeld', 'naechtigung', 'ausland'].every(function (k) { return Math.abs(out.summeListe[k] - out[k]) < 0.005; });
+        if (!out.summeStimmt) out.hinweise.push('Die Summenzeile der Liste (' + L.eur(L.r2(out.summeListe.tagesgeld + out.summeListe.naechtigung + out.summeListe.ausland)) + ') passt nicht zu den Zeilen (' + L.eur(out.summe) + '). Bitte die Summenformel in der Liste prüfen.');
+      }
+      if (out.andereJahre) out.hinweise.push(out.andereJahre + (out.andereJahre === 1 ? ' Zeile ist' : ' Zeilen sind') + ' nicht aus ' + jahr + ' und ' + (out.andereJahre === 1 ? 'wird' : 'werden') + ' nicht übernommen.');
+      if (out.kmGeld) out.hinweise.push('Kilometergeld (' + L.eur(out.kmGeld) + ') zählt nicht mit: Das Auto ist im Betrieb, seine Kosten sind schon als PKW-Kosten gebucht.');
+      return out;
+    }
+    return null;
   };
 
   /* ---------- Unterlagen für die Steuererklärung (privat, nicht in der Buchhaltung) ---------- */
