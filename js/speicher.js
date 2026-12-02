@@ -291,6 +291,13 @@
         if (log[p] === ziel) return;
         jobs.push(function () { return APP.herunterladen('belege', p).then(function (blob) { return schreiben(o.handle, ziel, blob); }).then(function () { log[p] = ziel; neu++; }); });
       });
+      /* Reisekosten-Listen (Jürgens eigene Excel, unverändert) */
+      Object.keys(D.einst.reiselisten || {}).forEach(function (j) {
+        var rl = D.einst.reiselisten[j]; if (!rl || !rl.datei) return;
+        var ziel = 'Reisekosten/' + j + '/' + String(rl.name || ('Reisekosten-' + j + '.xlsx')).replace(/[\\/:*?"<>|]+/g, '-');
+        if (log[rl.datei] === ziel) return;
+        jobs.push(function () { return APP.herunterladen('belege', rl.datei).then(function (blob) { return schreiben(o.handle, ziel, blob); }).then(function () { log[rl.datei] = ziel; neu++; }); });
+      });
       /* Excel: jeder Monat mit Daten, dazu die Rechnungsnummern */
       var monate = {};
       D.belege.forEach(function (b) { monate[b.jahr + '-' + b.monat] = [b.jahr, b.monat]; });
@@ -321,7 +328,7 @@
   };
 
   APP.datenExport = function () {
-    var daten = { app: 'S1 Tax', version: APP.VERSION, stand: new Date().toISOString(), belege: D.belege, bank: D.bank, ausgang: D.ausgang, kunden: D.kunden, monate: D.monate, einstellungen: D.einst, fragen: D.fragen, hinweise: D.hinweise };
+    var daten = { app: 'S1 Tax', version: APP.VERSION, stand: new Date().toISOString(), belege: D.belege, bank: D.bank, ausgang: D.ausgang, kunden: D.kunden, monate: D.monate, einstellungen: D.einst, fragen: D.fragen, hinweise: D.hinweise, reisen: D.reisen || [] };
     return new Blob([JSON.stringify(daten)], { type: 'application/json' });
   };
 
