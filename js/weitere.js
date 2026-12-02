@@ -15,6 +15,7 @@
     if (p[0] === 'monat') return 'monat/' + p[1];
     if (p[0] === 'ausgang') return 'rechnung/' + p[1];
     if (p[0] === 'pruefung') return 'einstellungen';
+    if (p[0] === 'paket') return 'paket/' + p[1];
     return p[0];
   }
   APP.V.uebersicht = {
@@ -40,7 +41,10 @@
         '<button type="button" class="tile dark" data-go="uva/' + nx.x.jahr + '-' + nx.x.monat + '"><span class="k">Nächste UVA · ' + L.MONATE[nx.x.monat] + '</span><span class="v">' + L.eur(nx.u.zahllast) + '</span><span class="u">fällig am ' + L.datum(nx.u.faellig) + (nx.u.gemeldet ? ' · gemeldet' : '') + '</span></button>' +
         '</div>' +
         '<div class="card flat"><div class="head"><h2>Zu erledigen</h2><span class="s">' + (hin.length ? hin.length + ' Punkte' : '') + '</span></div><div class="list">' +
-        (hin.length ? hin.map(function (x) { return '<button type="button" class="item" data-go="' + h(ziel(x.ziel)) + '"><div class="grow"><span class="t">' + h(x.titel) + '</span><span class="s">' + h(x.text || '') + '</span></div>' + (x.prio === 0 ? '<span class="chip bad">dringend</span>' : '') + APP.icon('pfeil') + '</button>'; }).join('') : '<div class="empty">Alles erledigt.</div>') +
+        (hin.length ? hin.map(function (x) {
+          /* Hinweis mit OK-Knopf: tippen führt hin, OK blendet ihn aus (z. B. „keine Reisekosten in diesem Jahr“) */
+          if (x.ok) return '<div class="item hin-ok"><button type="button" class="grow hin-go" data-go="' + h(ziel(x.ziel)) + '"><span class="t">' + h(x.titel) + '</span><span class="s">' + h(x.text || '') + '</span></button><button type="button" class="btn small" data-act="hinweis-ok" data-k="' + h(x.ok) + '" aria-label="' + h(x.titel) + ': OK, gibt es nicht">OK</button></div>';
+          return '<button type="button" class="item" data-go="' + h(ziel(x.ziel)) + '"><div class="grow"><span class="t">' + h(x.titel) + '</span><span class="s">' + h(x.text || '') + '</span></div>' + (x.prio === 0 ? '<span class="chip bad">dringend</span>' : '') + APP.icon('pfeil') + '</button>'; }).join('') : '<div class="empty">Alles erledigt.</div>') +
         '</div></div>' + (S.uploads && S.uploads.length ? '<div class="card"><div class="head"><h2>Zuletzt hochgeladen</h2></div>' + S.uploads.slice(0, 5).map(function (u) { return '<div class="row zuletzt"><a href="#" data-act="beleg" data-g="' + (u.gruppe || '') + '">' + h(u.name) + '</a><span class="s">' + h(u.text || '') + '</span></div>'; }).join('') + '</div>' : '');
     }
   };
@@ -71,6 +75,15 @@
     }
   };
   function hinweisSetzen(key, status) { return APP.ins('hinweise', [{ key: key, status: status }], { upsert: 'key' }).then(function () { APP.render(); }).catch(APP.fehler); }
+  /* „gibt es nicht“: Reisekosten-Liste bzw. Steuerreporting eines Jahres (Schlüssel reise:2026, kest:2025) */
+  APP.A['hinweis-ok'] = function (el) {
+    var k = el.dataset.k; if (!/^(reise|kest):\d{4}$/.test(k || '')) return;
+    APP.lauf(el, function () { return hinweisSetzen(k, 'keine').then(function () { APP.ok(/^reise/.test(k) ? 'Gut: keine Reisekosten ' + k.slice(6) + '. Die Meldung ist weg.' : 'Gut: kein Steuerreporting ' + k.slice(5) + '. Die Meldung ist weg.'); }); });
+  };
+  APP.A['hinweis-zurueck'] = function (el) {
+    var k = el.dataset.k; if (!/^(reise|kest):\d{4}$/.test(k || '')) return;
+    APP.lauf(el, function () { return APP.del('hinweise', { key: k }).then(function () { delete D.hinweise[k]; APP.render(); }); });
+  };
   APP.A['abo-weg'] = function (el) { hinweisSetzen('abo:' + el.dataset.k, 'kein-abo'); };
   APP.A['abo-ok'] = function (el) { hinweisSetzen(el.dataset.k, 'ok'); };
   APP.A['abo-zeigen'] = function (el) { APP.del('hinweise', { key: 'abo:' + el.dataset.k }).then(function () { delete D.hinweise['abo:' + el.dataset.k]; APP.render(); }).catch(APP.fehler); };
@@ -149,24 +162,68 @@
         var dat = gr.filter(function (g) { return g.datei; }).length, unk = gr.filter(function (g) { return g.status === 'unklar'; }).length;
         rows += '<tr class="click" data-go="monat/' + j + '-' + m + '"><td>' + L.MONATE[m] + '</td><td class="r num">' + gr.length + '</td><td class="r num hm">' + dat + '</td><td>' + (mo && mo.abgeschlossen_am ? '<span class="chip blue">abgeschlossen</span>' : gr.length ? '<span class="chip">offen</span>' : '') + '</td><td>' + (mo && mo.geprueft_am ? '<span class="chip ' + (mo.nach_pruefung_geaendert ? 'warn' : 'ok') + '">geprüft</span>' : '') + '</td><td>' + (unk ? '<span class="chip warn">' + unk + ' unklar</span>' : '') + '</td></tr>';
       }
-      return '<div class="top"><div><h1>Jahrespaket ' + j + ' für CNC</h1><div class="s">Alles, was CNC für den Jahresabschluss braucht, in einer ZIP-Datei: 12 Monats-Excel im bisherigen Format, alle Belege, Kontoauszüge, Rechnungsnummern, die Frageliste, deine Reisekosten-Liste und die Unterlagen für die Steuererklärung.</div></div><div class="acts">' + APP.jahrWahl('paket', j) + '</div></div>' +
+      return '<div class="top"><div><h1>Jahrespaket ' + j + ' für CNC</h1><div class="s">Alles, was CNC für den Jahresabschluss braucht, in einer ZIP-Datei: 12 Monats-Excel im bisherigen Format, alle Belege, Kontoauszüge, Rechnungsnummern, die Frageliste, deine Reisekosten-Liste, das Steuerreporting der Bank und die Unterlagen für die Steuererklärung.</div></div><div class="acts">' + APP.jahrWahl('paket', j) + '</div></div>' +
         '<div class="card"><div class="chips"><button type="button" class="btn pri" data-act="paket" data-j="' + j + '" data-was="alles">Alles als ZIP</button><button type="button" class="btn" data-act="paket" data-j="' + j + '" data-was="excel">Nur die 12 Excel-Dateien</button><button type="button" class="btn" data-act="paket" data-j="' + j + '" data-was="fragen">Frageliste</button><button type="button" class="btn" data-act="rn-excel">Rechnungsnummern.xlsx</button></div><div id="paket-stand" class="s"></div></div>' +
+        '<div class="cols"><div class="wide">' + (APP.reiseKarte ? APP.reiseKarte(j) : '') + '</div><div class="narrow">' + aktienKarte(j) + '</div></div>' +
         unterlagenKarte(j) +
         '<div class="card flat"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Monat</th><th class="r">Belege</th><th class="r hm">mit Datei</th><th>Abschluss</th><th>Prüfung</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
     }
   };
   /* ---------- Unterlagen für die Steuererklärung (privat) ---------- */
   function unterlagen(j) { return (D.einst.unterlagen || []).filter(function (u) { return u.jahr === j; }); }
+  /* ---------- Aktien und KESt: Steuerreporting der Bank ---------- */
+  function aktienKarte(j) {
+    var liste = unterlagen(j).filter(function (u) { return u.kest || u.art === 'kest'; });
+    var z = function (k, v) { return '<tr><td>' + k + '</td><td class="r num">' + L.eur(v) + '</td></tr>'; };
+    return '<div class="card" id="aktien" style="margin-top:20px"><div class="head"><h2>Aktien und KESt ' + j + '</h2></div>' +
+      (liste.length ? liste.map(function (u) {
+        var k = u.kest, sr = k && k.format === 'steuerreporting', knoepfe = '<div class="chips" style="margin:8px 0 14px"><button type="button" class="btn small" data-act="datei-oeffnen" data-p="' + h(u.pfad) + '">Öffnen</button><button type="button" class="btn small ghost" data-act="unterlage-weg" data-id="' + h(u.id) + '">Entfernen</button></div>';
+        var kopfU = '<p style="margin:0 0 6px"><b>' + h(u.name) + '</b><br><span class="s">hinzugefügt ' + L.datum(u.am) + (u.von ? ' von ' + h(u.von) : '') + '</span></p>';
+        if (!k) return kopfU + '<p class="s" style="margin:0">Ohne Auswertung abgelegt (die App hat darin kein Steuerreporting erkannt). Kommt ins Jahrespaket.</p>' + knoepfe;
+        return kopfU +
+          '<div class="tbl-wrap"><table class="tbl"><tbody>' +
+          (sr ? z('Gewinne und Erträge, noch nicht ausgeglichen', k.einkuenfte) + z('Verluste, noch nicht ausgeglichen', -k.verluste) + z('KESt auf diese Gewinne', k.kest) + (k.kestErstattet ? z('von der Bank schon erstattet', k.kestErstattet) : '')
+            : z('Gewinne und Verluste zusammen', k.saldo) + z('abgeführte KESt', k.kest)) +
+          '</tbody></table></div>' +
+          (k.unsicher ? '<div class="note warn" style="margin-top:6px">Die Zahlen ließen sich nicht sicher lesen. Die Unterlage liegt trotzdem im Jahrespaket; bitte CNC rechnen lassen.</div>'
+            : k.ohneAusgleich && k.zuViel > 1 ? '<div class="note warn" style="margin-top:6px">' + (k.gemeinschaft ? 'Beim Gemeinschaftsdepot' : 'Bei diesem Depot') + ' durfte die Bank Gewinne und Verluste <b>nicht ausgleichen</b>. Über die Steuererklärung (Beilage E 1kv) kommen grob geschätzt bis zu <b>' + L.eur(k.zuViel) + '</b> KESt zurück, wenn das Depot dir zuzurechnen ist. Mit CNC klären.</div>'
+            : '<p class="s" style="margin:6px 0 0">Kein offener Verlustausgleich: Die Bank hat Gewinne und Verluste schon verrechnet.</p>') + knoepfe;
+      }).join('') : D.hinweise['kest:' + j] ? '<p class="s" style="margin-top:0">Du hast bestätigt: kein Steuerreporting für ' + j + '. <a href="#" data-act="hinweis-zurueck" data-k="kest:' + j + '">Doch eines?</a></p>' : '<p class="s" style="margin-top:0">Lade das Steuerreporting (KESt-Aufstellung) deiner Bank zum Depot hoch. Die App liest Gewinne, Verluste und die abgeführte KESt und schätzt, was über den Verlustausgleich zurückkommt. Das Dokument kommt ins Jahrespaket (Ordner „Steuererklaerung“).</p>') +
+      '<div class="chips"><button type="button" class="btn' + (liste.length ? ' small' : ' pri') + '" data-act="kest-neu" data-j="' + j + '">' + (liste.length ? 'Weiteres Steuerreporting' : 'Steuerreporting hochladen') + '</button>' +
+      (!liste.length && !D.hinweise['kest:' + j] ? '<button type="button" class="btn" data-act="hinweis-ok" data-k="kest:' + j + '">Habe keines</button>' : '') + '</div></div>';
+  }
+  APP.A['kest-neu'] = function (el) {
+    var j = +el.dataset.j, inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'application/pdf';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0]; if (!f) return;
+      if (!(/pdf/.test(f.type) || /\.pdf$/i.test(f.name))) { APP.fehler(new Error('Bitte das Steuerreporting als PDF hochladen.')); return; }
+      var kest = null;
+      APP.lauf(el, function () {
+        return APP.pdfText(f).then(function (t) { kest = L.kestLesen(t); }).catch(function () { kest = null; }).then(function () {
+          if (kest) return true;
+          return APP.bestaetigen('In „' + h(f.name) + '“ erkennt die App kein Steuerreporting (keine Kennzahlen und kein „Steuerreporting für …“). Trotzdem als Unterlage ' + j + ' ablegen? Es kommt dann ohne Auswertung ins Jahrespaket.', 'Trotzdem ablegen');
+        }).then(function (ok) {
+          if (!ok) return;
+          var jahr = kest && kest.jahr ? kest.jahr : j, pfad = 'unterlagen/' + jahr + '/' + APP.uuid() + '.pdf';
+          return APP.hochladen('belege', pfad, f, 'application/pdf').then(function () {
+            var u = { id: APP.uuid(), jahr: jahr, pfad: pfad, name: f.name || 'Steuerreporting.pdf', am: L.heute(), von: (S.me || {}).name || null, kest: kest, art: 'kest' };
+            return APP.einstellung('unterlagen', (D.einst.unterlagen || []).concat([u]));
+          }).then(function () {
+            APP.ok(!kest ? 'Als Unterlage ' + jahr + ' abgelegt.' : 'Steuerreporting ' + jahr + ' übernommen' + (jahr !== j ? ' (gehört ins Jahr ' + jahr + ', dort abgelegt)' : '') + (kest.zuViel > 1 ? ': grob geschätzt bis zu ' + L.eur(kest.zuViel) + ' KESt zurück.' : '.'));
+            if (jahr !== j) APP.go('paket/' + jahr); else APP.render();
+          });
+        });
+      });
+    };
+    inp.click();
+  };
   function unterlagenKarte(j) {
-    var liste = unterlagen(j);
+    var liste = unterlagen(j).filter(function (u) { return !u.kest && u.art !== 'kest'; });
     return '<div class="card"><div class="head"><h2>Unterlagen für die Steuererklärung ' + j + '</h2><button type="button" class="btn small" data-act="unterlage-neu" data-j="' + j + '">' + APP.icon('plus', 14) + ' Hinzufügen</button></div>' +
       '<p class="s" style="margin-top:0">Private Unterlagen, die CNC für deine Einkommensteuererklärung braucht: KESt-Aufstellung der Bank zum Depot, Spendenbestätigungen, Lohnzettel und Ähnliches. Sie zählen nicht in der Buchhaltung oder Umsatzsteuer, kommen aber ins Jahrespaket (Ordner „Steuererklaerung“) und in die OneDrive-Sicherung.</p>' +
       (liste.length ? '<div class="list">' + liste.map(function (u) {
-        var k = u.kest, info = '';
-        if (k) {
-          info = '<div class="s">KESt-Aufstellung' + (k.depot ? ' Depot ' + h(k.depot) : '') + (k.von ? ', ' + L.datum(k.von) + '–' + L.datum(k.bis) : '') + ': Gewinne und Verluste zusammen ' + L.eur(k.saldo) + ', abgeführte KESt ' + L.eur(k.kest) + '</div>' +
-            (k.ohneAusgleich && k.zuViel > 1 ? '<div class="note warn" style="margin-top:6px">Die Bank hat bei diesem Depot <b>keinen Verlustausgleich</b> gemacht. Über die Steuererklärung (Beilage E1kv, Verlustausgleich) gibt es grob geschätzt bis zu <b>' + L.eur(k.zuViel) + '</b> KESt zurück. Bitte mit CNC besprechen.</div>' : '');
-        }
+        var info = '';
         return '<div class="item" style="padding:10px 0"><div class="grow"><span class="t">' + h(u.name) + '</span><span class="s">hinzugefügt ' + L.datum(u.am) + (u.von ? ' von ' + h(u.von) : '') + '</span>' + info + '</div>' +
           '<div class="chips"><button type="button" class="btn small" data-act="datei-oeffnen" data-p="' + h(u.pfad) + '">Öffnen</button><button type="button" class="btn small ghost" data-act="unterlage-weg" data-id="' + h(u.id) + '">Entfernen</button></div></div>';
       }).join('') + '</div>' : '<div class="empty">Noch keine Unterlagen für ' + j + '.</div>') + '</div>';
@@ -182,12 +239,12 @@
         return files.reduce(function (p, f) {
           return p.then(function () {
             var istPdf = /pdf/.test(f.type) || /\.pdf$/i.test(f.name), kest = null;
-            var vor = istPdf ? APP.pdfText(f).then(function (t) { kest = L.kestAufstellung(t); }).catch(function () { /* ohne Text auch gut */ }).then(function () { return f; })
+            var vor = istPdf ? APP.pdfText(f).then(function (t) { kest = L.kestLesen(t); }).catch(function () { /* ohne Text auch gut */ }).then(function () { return f; })
               : (APP.zuschneiden ? APP.zuschneiden(f).then(function (z) { return z.datei; }) : Promise.resolve(f)).then(function (d) { return APP.bildVerkleinern(d); });
             return vor.then(function (blob) {
               var ext = istPdf ? 'pdf' : /png/.test(blob.type) ? 'png' : 'jpg', pfad = 'unterlagen/' + j + '/' + APP.uuid() + '.' + ext;
               return APP.hochladen('belege', pfad, blob).then(function () {
-                neu.push({ id: APP.uuid(), jahr: j, pfad: pfad, name: f.name || ('Unterlage.' + ext), am: L.heute(), von: (S.me || {}).name || null, kest: kest });
+                neu.push({ id: APP.uuid(), jahr: kest && kest.jahr ? kest.jahr : j, pfad: pfad, name: f.name || ('Unterlage.' + ext), am: L.heute(), von: (S.me || {}).name || null, kest: kest, art: kest ? 'kest' : undefined });
               });
             });
           });
@@ -195,7 +252,7 @@
           return APP.einstellung('unterlagen', (D.einst.unterlagen || []).concat(neu));
         }).then(function () {
           var k = neu.filter(function (u) { return u.kest; })[0];
-          APP.ok(k && k.kest.ohneAusgleich && k.kest.zuViel > 1 ? 'KESt-Aufstellung gespeichert. Bei diesem Depot gab es keinen Verlustausgleich.' : neu.length === 1 ? 'Unterlage gespeichert.' : neu.length + ' Unterlagen gespeichert.');
+          APP.ok(k ? 'Steuerreporting erkannt und unter „Aktien und KESt“ ' + k.jahr + ' abgelegt.' : neu.length === 1 ? 'Unterlage gespeichert.' : neu.length + ' Unterlagen gespeichert.');
           APP.render();
         });
       });
