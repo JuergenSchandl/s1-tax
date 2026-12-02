@@ -122,12 +122,12 @@
         '<div class="card flat" style="margin-top:20px"><div class="head"><h2>Termine ' + j + '</h2></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Was</th><th class="r">Betrag</th><th>Status</th></tr></thead><tbody>' + tRows + '</tbody></table></div></div></div>' +
         '<div class="narrow"><div class="card"><div class="head"><h2>Jahresvorschau ' + j + '</h2></div><div style="font-size:15px">' + ergebnis + ' bei der Einkommensteuer.</div>' +
         '<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="r">bisher (' + v.monate + ' Mon.)</th><th class="r">aufs Jahr</th></tr></thead><tbody>' +
-        zeile('Erlöse netto', b.erloese, y.erloese) + zeile('Ausgaben netto', -b.ausgaben, -y.ausgaben) + zeile('SVS-Beiträge', -b.svs, -y.svs) + (b.afa ? zeile('Abschreibung (grob)', -b.afa, -y.afa) : '') +
+        zeile('Erlöse netto', b.erloese, y.erloese) + zeile('Ausgaben netto', -b.ausgaben, -y.ausgaben) + zeile('SVS-Beiträge', -b.svs, -y.svs) + (b.afa || y.afa ? zeile('Abschreibung Anlagen', -b.afa, -y.afa) : '') +
         (y.afaAuto ? zeile('Abschreibung Auto', -b.afaAuto, -y.afaAuto) : '') +
         (y.pkwPrivat ? zeile('PKW-Privatanteil ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' %', b.pkwPrivat, y.pkwPrivat) : '') +
         zeile('Gewinn', b.gewinn, y.gewinn, true) + zeile('Grundfreibetrag 15 %', -b.gfb, -y.gfb) + (y.weitere ? zeile('Weitere Einkünfte', b.weitere, y.weitere) : '') + zeile('Einkommen', b.einkommen, y.einkommen, true) +
         zeile('Einkommensteuer', b.est, y.est) + zeile('Vorauszahlungen', -b.vz, -y.vz) + zeile('Differenz', b.differenz, y.differenz, true) + '</tbody></table></div>' +
-        '<p class="s" style="margin:0">Schätzung mit dem Tarif ' + (L.TARIF[j] ? j : 'des letzten bekannten Jahres') + '. „Aufs Jahr“ rechnet den Monatsschnitt hoch.' + (y.pkwPrivat ? ' PKW-Privatanteil: ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' % von ' + L.eur(y.pkw) + ' PKW-Kosten im Jahr (Treibstoff, Service, Parken, Vignette, Versicherung' + (y.afaAuto ? ', Abschreibung' : '') + ') werden zum Gewinn dazugerechnet, so wie CNC es in der Einnahmen-Ausgaben-Rechnung macht.' : ' PKW-Privatanteil ist noch nicht eingetragen (Werte ändern).') + (y.afaAuto ? '' : ' Abschreibung des Autos: Kaufpreis und Kaufdatum unter „Werte ändern“ eintragen.') + ' Ohne Taggelder, Abschreibung anderer Anlagen aus Vorjahren, Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p></div></div></div>';
+        '<p class="s" style="margin:0">Schätzung mit dem Tarif ' + (L.TARIF[j] ? j : 'des letzten bekannten Jahres') + '. „Aufs Jahr“ rechnet den Monatsschnitt hoch.' + (y.pkwPrivat ? ' PKW-Privatanteil: ' + L.fmt(y.pkwProzent).replace(/,00$/, '') + ' % von ' + L.eur(y.pkw) + ' PKW-Kosten im Jahr (Treibstoff, Service, Parken, Vignette, Versicherung' + (y.afaAuto ? ', Abschreibung' : '') + ') werden zum Gewinn dazugerechnet, so wie CNC es in der Einnahmen-Ausgaben-Rechnung macht.' : ' PKW-Privatanteil ist noch nicht eingetragen (Werte ändern).') + (y.afaAuto ? '' : ' Abschreibung des Autos: Kaufpreis und Kaufdatum unter „Werte ändern“ eintragen.') + ' Ohne Taggelder' + (L.n((D.einst.steuer || {}).afa_vorjahre) > 0 ? '' : ', Abschreibung anderer Anlagen aus Vorjahren') + ', Kürzungen bei Bewirtung und Abgrenzungen; das macht CNC.</p></div></div></div>';
     }
   };
   /* Steuertermin (ESt-Vorauszahlung, SVS) von Hand als erledigt eintragen, z. B. wenn der Kontoauszug noch fehlt */
@@ -190,13 +190,14 @@
         f('abgabenkonto_guthaben', 'Guthaben am Abgabenkonto €') + '<label class="f">Stand des Abgabenkontos<input class="in" name="abgabenkonto_stand" value="' + h(L.datum(st.abgabenkonto_stand || '')) + '" placeholder="TT.MM.JJJJ"></label>' + f('weitere_einkuenfte', 'Weitere Einkünfte im Jahr €', 'z. B. Gehalt; für die Jahresvorschau') + f('pkw_privat', 'PKW-Privatanteil %', 'private Fahrten; wird für die Jahresvorschau zum Gewinn dazugerechnet') +
         f('pkw_kaufpreis', 'Auto: Kaufpreis brutto €', 'für die Abschreibung; zählt höchstens bis 40.000 €') + '<label class="f">Auto: Kaufdatum<input class="in" name="pkw_kaufdatum" value="' + h(L.datum(st.pkw_kaufdatum || '')) + '" placeholder="TT.MM.JJJJ"></label>' +
         f('pkw_nd', 'Auto: Nutzungsdauer Jahre', 'neu 8 Jahre; gebraucht 8 minus Alter, so wie CNC es ansetzt') +
-        f('pkw_afa_jahr', 'Auto: Abschreibung im Jahr € (laut CNC)', 'wenn bekannt; geht vor der Rechnung aus Kaufpreis und Datum') + '</div>',
+        f('pkw_afa_jahr', 'Auto: Abschreibung im Jahr € (laut CNC)', 'wenn bekannt; geht vor der Rechnung aus Kaufpreis und Datum') +
+        f('afa_vorjahre', 'Abschreibung anderer Anlagen aus Vorjahren €', 'laut Anlagenverzeichnis der CNC, z. B. Computer und Handys') + '</div>',
       foot: '<button type="button" class="btn" data-act="schliessen">Abbrechen</button><button type="button" class="btn pri" data-act="steuer-speichern">Speichern</button>'
     });
   };
   APP.A['steuer-speichern'] = function (el) {
     var v = APP.formDaten(document.getElementById('sw')), st = Object.assign({}, D.einst.steuer || {});
-    ['est_vz_jahr', 'est_vz_quartal', 'svs_quartal', 'abgabenkonto_guthaben', 'weitere_einkuenfte', 'pkw_privat', 'pkw_kaufpreis', 'pkw_nd', 'pkw_afa_jahr'].forEach(function (k) { var n = L.parse(v[k]); st[k] = isFinite(n) ? n : 0; });
+    ['est_vz_jahr', 'est_vz_quartal', 'svs_quartal', 'abgabenkonto_guthaben', 'weitere_einkuenfte', 'pkw_privat', 'pkw_kaufpreis', 'pkw_nd', 'pkw_afa_jahr', 'afa_vorjahre'].forEach(function (k) { var n = L.parse(v[k]); st[k] = isFinite(n) ? n : 0; });
     st.stnr = v.stnr; st.abgabenkonto_stand = L.isoAus(v.abgabenkonto_stand) || st.abgabenkonto_stand;
     st.pkw_kaufdatum = v.pkw_kaufdatum ? (L.isoAus(v.pkw_kaufdatum) || st.pkw_kaufdatum || null) : null;
     APP.lauf(el, function () { return APP.einstellung('steuer', st).then(function () { APP.schliessen(); APP.toast('Gespeichert.'); APP.render(); }); });

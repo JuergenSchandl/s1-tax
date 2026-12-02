@@ -579,7 +579,9 @@
       var est = L.est(eink, jahr), vz = L.n(st.est_vz_jahr);
       return { erloese: L.r2(e), ausgaben: L.r2(a), svs: L.r2(s), afa: L.r2(an), afaAuto: L.r2(afaAuto), pkw: L.r2(kfz + afaAuto), pkwProzent: pp, pkwPrivat: pkwPrivat, gewinn: gewinn, gfb: gfb, weitere: weitere, einkommen: eink, est: est, vz: vz, differenz: L.r2(est - vz) };
     }
-    return { monate: letzt, bisher: rechne(erl, aus, svs, anl, pkw, autoAfa * letzt / 12), jahr: rechne(erl * f, aus * f, svs * f, anl, pkw * f, autoAfa) };
+    /* Abschreibung anderer Anlagen aus Vorjahren (laut Anlagenverzeichnis der CNC, z. B. EDV 2025) */
+    var av = Math.max(0, L.n(st.afa_vorjahre));
+    return { monate: letzt, afaVorjahre: av, bisher: rechne(erl, aus, svs, anl + av * letzt / 12, pkw, autoAfa * letzt / 12), jahr: rechne(erl * f, aus * f, svs * f, anl + av, pkw * f, autoAfa) };
   };
 
   /* ---------- Unterlagen für die Steuererklärung (privat, nicht in der Buchhaltung) ---------- */
