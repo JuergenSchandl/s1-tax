@@ -554,7 +554,7 @@
     return 0;
   };
   L.vorschau = function (D, jahr) {
-    var erl = 0, aus = 0, svs = 0, anl = 0, letzt = 0, pkw = 0;
+    var erl = 0, aus = 0, svs = 0, anl = 0, letzt = 0, pkw = 0, bew = 0;
     /* Hochrechnung bis zum letzten Monat mit Kontoauszug: Erlöse und die meisten Ausgaben kommen erst mit dem Auszug.
        Fotos aus dem laufenden Monat würden sonst die Hochrechnung verkürzen. */
     D.bank.forEach(function (b) { if (b.jahr === jahr) letzt = Math.max(letzt, b.monat); });
@@ -567,10 +567,27 @@
       var k = Number(b.konto), netto = L.n(b.netto);
       if (k === 3600) svs += netto;
       else if (k > 0 && k < 1000) { if (netto <= 1000) aus += netto; else anl += netto / 5 * (b.monat > 6 ? 0.5 : 1); }
+      /* Bewirtung ist steuerlich höchstens zur Hälfte absetzbar (§ 20 Abs 1 Z 3 EStG); in der Monatsliste steht sie voll, gekürzt wird hier */
+      else if (k === 7652 || k === 7655) { aus += netto / 2; bew += netto / 2; }
       else if (k >= 4000 && k < 9000) aus += netto;
       if (L.pkwKosten(b)) pkw += netto;
     });
     var f = 12 / letzt, st = D.einst.steuer || {}, pp = Math.max(0, Math.min(100, L.n(st.pkw_privat)));
+    /* SVS wird vierteljährlich vorgeschrieben: nicht hochrechnen, sondern alles schon Bezahlte des Jahres
+       plus die Quartale, die nach dem letzten Kontoauszug noch fällig werden (Betrag laut Vorschreibung, sonst die letzte Zahlung) */
+    var svsAlle = 0, svsLetzte = { d: '', b: 0 }, svsBelege = [];
+    D.belege.forEach(function (b) {
+      if (b.jahr !== jahr || !L.zaehlt(b) || Number(b.konto) !== 3600) return;
+      svsAlle += L.n(b.netto); svsBelege.push(b);
+      if (L.n(b.netto) > 0 && String(b.datum || '') >= svsLetzte.d) svsLetzte = { d: String(b.datum || ''), b: L.n(b.netto) };
+    });
+    var svsOffen = 0, grenze = L.monatsEnde(jahr, letzt);
+    if (letzt < 12 && D.monate) L.termine(D, jahr).forEach(function (t) {
+      if (t.art !== 'svs' || t.erledigt || t.datum <= grenze) return;
+      var schon = svsBelege.some(function (b) { return b.datum && Math.abs(L.tageBis(String(b.datum).slice(0, 10), t.datum)) <= 20; });
+      if (!schon) svsOffen += L.n(t.betrag) || svsLetzte.b;
+    });
+    var svsJahr = L.r2(svsAlle + svsOffen);
     var autoAfa = L.pkwAfa(st, jahr);
     /* Reisekosten laut eigener Reisegebühren-Liste (Tages- und Nächtigungsgeld): bis zum letzten Auszugsmonat;
        aufs Jahr hochgerechnet, mindestens aber alles, was schon in der Liste steht */
@@ -586,7 +603,8 @@
     }
     /* Abschreibung anderer Anlagen aus Vorjahren (laut Anlagenverzeichnis der CNC, z. B. EDV 2025) */
     var av = Math.max(0, L.n(st.afa_vorjahre));
-    return { monate: letzt, afaVorjahre: av, reiseListe: rk.anzahl > 0, bisher: rechne(erl, aus, svs, anl + av * letzt / 12, pkw, autoAfa * letzt / 12, rkBisher), jahr: rechne(erl * f, aus * f, svs * f, anl + av, pkw * f, autoAfa, rkJahr) };
+    return { monate: letzt, afaVorjahre: av, reiseListe: rk.anzahl > 0, bewirtungGekuerzt: L.r2(bew * f), svsOffen: L.r2(svsOffen),
+      bisher: rechne(erl, aus, svs, anl + av * letzt / 12, pkw, autoAfa * letzt / 12, rkBisher), jahr: rechne(erl * f, aus * f, svsJahr, anl + av, pkw * f, autoAfa, rkJahr) };
   };
 
   /* ---------- Reisekosten: Jürgens eigene Excel-Liste (Reisegebühren, wie bisher für die CNC) ----------
