@@ -129,10 +129,13 @@
             return Object.assign(akt, extra || {}, { r: r, auto: n > 0, bankZu: zu[0] || null });
           });
         };
-        /* Barbeleg oder fotografierter Kartenbeleg: Monat nach dem Belegdatum, solange der Monat noch offen ist */
-        if (neu && (neu.zahlung === 'bar' || neu.quelle === 'scan') && neu.datum && !neu.nr && !bank) {
-          var j = +neu.datum.slice(0, 4), m = +neu.datum.slice(5, 7), mo = L.monat(D, j, m);
-          if ((j !== neu.jahr || m !== neu.monat) && !(mo && mo.abgeschlossen_am) && Math.abs((j * 12 + m) - (neu.jahr * 12 + neu.monat)) <= 2)
+        /* Monat nach dem Belegdatum, solange der Monat noch offen ist:
+           Barbeleg oder fotografierter Kartenbeleg in beide Richtungen; Rechnung per Bank nur nach vorne
+           (Rechnung vom 1.12. im November hochgeladen → Dezember; Rechnung vom 31.10., bezahlt im November, bleibt im November) */
+        if (neu && neu.datum && !neu.nr && !bank) {
+          var j = +neu.datum.slice(0, 4), m = +neu.datum.slice(5, 7), mo = L.monat(D, j, m), diff = (j * 12 + m) - (neu.jahr * 12 + neu.monat);
+          var beide = neu.zahlung === 'bar' || neu.quelle === 'scan';
+          if (diff !== 0 && (beide || diff > 0) && !(mo && mo.abgeschlossen_am) && Math.abs(diff) <= 2)
             return APP.upd('belege', { gruppe: neu.gruppe }, { jahr: j, monat: m }).then(function () { return fertig({ verschoben: L.MONATE[m] + ' ' + j }); });
         }
         return fertig();
