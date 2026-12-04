@@ -174,7 +174,7 @@
     return String(text || '').replace(/\{(\w+)\}/g, function (all, k) {
       var v = felder[k];
       if (!v) return '…';
-      return k === 'termine' ? v : '**' + v + '**';
+      return k === 'termine' || k === 'leistungen' ? v : '**' + v + '**';
     }).split('** bis **').join(' bis ');
   }
   function summen(pos, satz) {
