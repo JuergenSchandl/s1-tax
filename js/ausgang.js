@@ -10,6 +10,11 @@
   function kunde(id) { return D.kunden.find(function (k) { return k.id === id; }); }
   function vorlagen() { return D.einst.vorlagen || []; }
   function vorlage(id) { return vorlagen().find(function (v) { return v.id === id; }); }
+  /* Preisliste ÖGK (Schulungen, Nebenkosten, Personentag CSO) – gilt für Rechnungen ab dem Datum „ab“ */
+  function preise() { var p = D.einst.preise; return p && Array.isArray(p.schulungen) ? p : null; }
+  function preiseGelten(st) { var p = preise(), d = L.isoAus(st.datum); return p && d && p.ab && d >= p.ab ? p : null; }
+  function artVon(p, id) { return p && id ? p.schulungen.find(function (x) { return x.id === id; }) : null; }
+  function euro0(x) { var t = L.fmt(x); return /,00$/.test(t) ? t.replace(/,00$/, ',–') : t; }
   function vormonat(d) {
     var j = +d.slice(0, 4), m = +d.slice(5, 7), x = L.monatPlus(j, m, d.slice(8, 10) <= '10' ? -1 : 0);
     return { von: '01.' + L.p2(x.monat) + '.' + x.jahr, bis: L.datum(L.monatsEnde(x.jahr, x.monat)), zeitraum: '01. ' + MON3[x.monat] + ' – ' + L.monatsEnde(x.jahr, x.monat).slice(8) + '. ' + MON3[x.monat] + '. ' + x.jahr, monat: x };
@@ -23,6 +28,7 @@
     render: function (arg) {
       var teil = String(arg || '').split('/');
       if (teil[0] === 'kunden') return kundenSeite();
+      if (teil[0] === 'preise') return preisSeite();
       if (teil[0] === 'liste') return listeSeite(+(teil[1] || L.heute().slice(0, 4)));
       var j = +L.heute().slice(0, 4);
       var dieses = D.ausgang.filter(function (a) { return a.jahr === j && L.ausgestellt(a); });
@@ -32,14 +38,14 @@
       var bisB = L.bankBis(D), ueber = offen.filter(function (a) { return L.tageBis(L.faelligAm(a)) < 0 && !(bisB && L.faelligAm(a) > bisB); }).length;
       var naechste = Math.max.apply(null, [0].concat(D.ausgang.filter(function (a) { return a.jahr === j && a.laufnr; }).map(function (a) { return a.laufnr; }))) + 1;
       var vl = vorlagen().map(function (v) {
-        var vm = vormonat(L.heute()), sub = v.id === 'ifms' ? vm.von + ' – ' + vm.bis : v.id === 'oegk' ? vm.zeitraum : v.id === 'schulung' ? 'je Schulung + Pauschale, km à 0,50 €' : 'andere Kunden und Leistungen';
+        var vm = vormonat(L.heute()), sub = v.id === 'ifms' ? vm.von + ' – ' + vm.bis : v.id === 'oegk' ? vm.zeitraum : v.id === 'schulung' ? (preise() ? 'Preis je Schulungsart (ab ' + L.datum(preise().ab) + '), Pauschale, km, Nächtigung' : 'je Schulung + Pauschale, km à 0,50 €') : v.id === 'cso' ? 'Tätigkeiten laut Rahmenvertrag, je Personentag' : 'andere Kunden und Leistungen';
         return '<button type="button" class="tile" style="background:var(--blueBg);border:1px solid var(--blueLine)" data-go="rechnung/neu/' + v.id + '"><span class="v" style="font-size:17px">' + h(v.label) + '</span><span class="u">' + h(sub) + '</span></button>';
       }).join('');
       var zeile = function (a) {
         var z = zustand(a);
         return '<button type="button" class="item" data-go="rechnung/' + a.id + '"><div class="grow"><span class="t">' + (a.entwurf ? 'Entwurf' : h(a.nr)) + ' · ' + h(a.kunde) + '</span><span class="s">vom ' + L.datum(a.datum) + (a.zeitraum ? ' · ' + h(a.zeitraum) : '') + (a.gesendet_am ? ' · gesendet ' + L.datumKurz(a.gesendet_am) : '') + (a.erinnert_am ? ' · erinnert ' + L.datumKurz(a.erinnert_am) : '') + '</span></div><span class="amt">' + L.eur(a.brutto) + '</span><span class="chip ' + z[1] + '">' + z[0] + '</span></button>';
       };
-      return '<div class="top"><div><h1>Ausgangsrechnungen ' + j + '</h1><div class="s">Nächste Nummer: ' + L.p2(naechste) + '/' + j + '</div></div><div class="acts"><button type="button" class="btn" data-go="ausgang/liste/' + j + '">Rechnungsnummern</button><button type="button" class="btn" data-go="ausgang/kunden">Kunden</button></div></div>' +
+      return '<div class="top"><div><h1>Ausgangsrechnungen ' + j + '</h1><div class="s">Nächste Nummer: ' + L.p2(naechste) + '/' + j + '</div></div><div class="acts"><button type="button" class="btn" data-go="ausgang/liste/' + j + '">Rechnungsnummern</button><button type="button" class="btn" data-go="ausgang/kunden">Kunden</button><button type="button" class="btn" data-go="ausgang/preise">Preisliste</button></div></div>' +
         '<div class="tiles"><div class="tile"><span class="k">Rechnungen ' + j + '</span><span class="v">' + dieses.length + '</span><span class="u">' + L.eur(dieses.reduce(function (n, a) { return n + L.n(a.netto); }, 0)) + ' netto</span></div>' +
         '<div class="tile"><span class="k">Offen</span><span class="v">' + L.eur(offenSum) + '</span><span class="u">' + offen.length + ' Rechnung(en)' + (ueber ? ' · ' + ueber + ' überfällig' : '') + '</span></div></div>' +
         '<div class="card"><div class="head"><h2>Neue Rechnung</h2></div><div class="tiles">' + vl + '</div></div>' +
@@ -62,6 +68,31 @@
       '<tr class="sum"><td>Summen</td><td></td><td></td><td class="r num">' + L.fmt(sn) + '</td><td class="r num hm">' + L.fmt(su) + '</td><td class="r num">' + L.fmt(sb) + '</td><td></td><td class="hm"></td></tr></tbody></table></div></div>';
   }
   APP.A['rn-excel'] = function (el) { APP.lauf(el, function () { return window.XLSXW.build(L.rechnungsnummernExcel(D)).then(function (b) { APP.speichernUnter(b, 'Rechnungsnummern.xlsx'); }); }); };
+
+  /* ---------- Preisliste ÖGK ---------- */
+  function preisSeite() {
+    var p = preise() || { ab: '2027-01-01', schulungen: [], km: 0.5, naechtigung: 150, admin: 190, pt: 1690 }, ich = APP.ich() === 'j', dis = ich ? '' : ' disabled';
+    var zahl = function (k, l, hint) { return '<label class="f">' + l + '<input class="in" inputmode="decimal" name="' + k + '" value="' + h(L.fmt(p[k])) + '"' + dis + '>' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>'; };
+    var gruppe = '';
+    var zeilen = p.schulungen.map(function (x, i) {
+      var kopf = x.gruppe !== gruppe ? '<div class="f-titel" style="margin-top:8px">' + h(x.gruppe) + '</div>' : ''; gruppe = x.gruppe;
+      return kopf + '<div class="re-zeile k"><input class="in" name="s' + i + '_text" value="' + h(x.text) + '" aria-label="Schulungsart ' + (i + 1) + '"' + dis + '><input class="in" inputmode="decimal" name="s' + i + '_preis" value="' + h(L.fmt(x.preis)) + '" aria-label="Preis ' + (i + 1) + '"' + dis + '><span></span></div>';
+    }).join('');
+    return '<div class="top"><div><h1>Preisliste ÖGK</h1><div class="s">Gilt für Rechnungen mit Rechnungsdatum ab ' + L.datum(p.ab) + '. Ältere Rechnungen bleiben, wie sie sind.</div></div><div class="acts"><button type="button" class="btn ghost" data-go="ausgang">Zurück</button></div></div>' +
+      '<div class="card" id="preise"><div class="grid g2"><label class="f">Gültig ab<input class="in" name="ab" value="' + h(L.datum(p.ab)) + '" placeholder="TT.MM.JJJJ"' + dis + '></label></div>' +
+      '<div><div class="f-titel">Schulungen <span class="hint">Preis netto je Schulung</span></div>' + zeilen + '</div>' +
+      '<div class="f-titel" style="margin-top:8px">Nebenkosten und Rahmenvertrag CSO</div><div class="grid g2">' + zahl('km', 'Reisekosten € je km', 'innerhalb Wien keine Kosten') + zahl('naechtigung', 'Nächtigung € je Nacht und Trainer', 'wenn erforderlich') + zahl('admin', 'Administrationspauschale € je Schulung') + zahl('pt', 'Personentag CSO € (8 Std.)', 'alle anderen Tätigkeiten laut Rahmenvertrag Los 2') + '</div>' +
+      (ich ? '<div><button type="button" class="btn pri" data-act="preise-speichern">Speichern</button></div>' : '') + '</div>';
+  }
+  APP.A['preise-speichern'] = function (el) {
+    var v = APP.formDaten(document.getElementById('preise')), alt = preise() || { schulungen: [] }, ab = L.isoAus(v.ab);
+    if (!ab) { APP.toast('Bitte „Gültig ab“ als TT.MM.JJJJ eingeben.', { bad: true }); return; }
+    var neu = Object.assign({}, alt, { ab: ab, km: L.parse(v.km), naechtigung: L.parse(v.naechtigung), admin: L.parse(v.admin), pt: L.parse(v.pt) });
+    neu.schulungen = alt.schulungen.map(function (x, i) { return Object.assign({}, x, { text: String(v['s' + i + '_text'] || x.text).trim(), preis: L.parse(v['s' + i + '_preis']) }); });
+    var falsch = ['km', 'naechtigung', 'admin', 'pt'].filter(function (k) { return !(neu[k] >= 0); }).length + neu.schulungen.filter(function (x) { return !(x.preis > 0); }).length;
+    if (falsch) { APP.toast('Bitte alle Preise als Zahl eintragen.', { bad: true }); return; }
+    APP.lauf(el, function () { return APP.einstellung('preise', neu).then(function () { APP.ok('Preisliste gespeichert.'); APP.render(); }); });
+  };
 
   /* ---------- Kunden ---------- */
   function kundenSeite() {
@@ -105,8 +136,23 @@
     if (!f.terminListe.length) f.terminListe.push({ datum: '', ort: '' });
     if (!Array.isArray(f.strecken)) { f.strecken = !leer(f.strecke) || kmZahl(f.km) > 0 ? [{ strecke: f.strecke || '', km: f.km || '' }] : []; f.strecke = ''; f.km = ''; }
     if (!f.strecken.length) f.strecken.push({ strecke: '', km: '' });
+    if (f.naechte === undefined) f.naechte = '';
+    if (f.trainer === undefined) f.trainer = '';
     return f;
   }
+  /* CSO: Leistungen als Zeilen (Datum, Tätigkeit, Personentage) */
+  function csoFelder(f) {
+    if (!Array.isArray(f.leistungListe)) f.leistungListe = [];
+    if (!f.leistungListe.length) f.leistungListe.push({ datum: '', text: '', pt: '' });
+    return f;
+  }
+  function leistungenDa(f) { return (f.leistungListe || []).filter(function (x) { return !leer(x.datum) || !leer(x.text) || !leer(x.pt); }); }
+  function ptText(x) { var n = L.parse(x); return isFinite(n) && n > 0 ? String(n).replace('.', ',') : ''; }
+  function leistungenText(f) {
+    var l = leistungenDa(f);
+    return l.length ? '\n' + l.map(function (x) { var pt = ptText(x.pt); return [String(x.datum || '').trim(), String(x.text || '').trim()].filter(Boolean).join(' – ') + (pt ? ' (' + pt + ' PT)' : ''); }).join('\n') : '';
+  }
+  function ptSumme(f) { return L.r2(leistungenDa(f).reduce(function (n, x) { var v = L.parse(x.pt); return n + (isFinite(v) && v > 0 ? v : 0); }, 0)); }
   function kmZahl(x) { return L.parse(String(x || '').replace(/km/i, '')); }
   function termineDa(f) { return (f.terminListe || []).filter(function (t) { return !leer(t.datum) || !leer(t.ort); }); }
   function termineText(f) {
@@ -125,6 +171,7 @@
       positionen: v.positionen.map(function (p) { return { vorlage: p.text, text: '', menge: p.menge, preis: p.preis, manuell: false }; }), notiz: ''
     };
     if (v.id === 'schulung') schulungFelder(st.felder);
+    if (v.id === 'cso') csoFelder(st.felder);
     return st;
   }
   function ausAusgang(a) {
@@ -134,7 +181,7 @@
       felder: Object.assign({ von: '', bis: '', zeitraum: '', termine: '', km: '', strecke: '', leistungszeitraum: '' }, (a.empfaenger && a.empfaenger.felder) || {}),
       positionen: (Array.isArray(a.positionen) ? a.positionen : []).map(function (p) {
         var felder = (a.empfaenger && a.empfaenger.felder) || {};
-        return { vorlage: p.vorlage || '', text: p.text, menge: p.menge, preis: p.preis !== undefined ? p.preis : p.ep, reise: !!p.reise, manuell: !p.vorlage || ausVorlage(p.vorlage, felder) !== p.text };
+        return { vorlage: p.vorlage || '', text: p.text, menge: p.menge, preis: p.preis !== undefined ? p.preis : p.ep, reise: !!p.reise, art: !!p.art, nacht: !!p.nacht, manuell: !p.vorlage || ausVorlage(p.vorlage, felder) !== p.text };
       }),
       notiz: a.notiz || ''
     };
@@ -142,25 +189,54 @@
       schulungFelder(st.felder);
       /* Anzahl Schulungen weicht von der Zahl der Termine ab → wurde von Hand eingetragen, so lassen */
       var nT = termineDa(st.felder).length;
-      st.anzahlHand = nT > 0 && st.positionen[0] && Number(L.parse(st.positionen[0].menge)) !== nT;
+      st.anzahlHand = nT > 0 && st.positionen[0] && !st.positionen[0].art && Number(L.parse(st.positionen[0].menge)) !== nT;
     }
+    if (st.vorlage === 'cso') { csoFelder(st.felder); var p0 = st.positionen[0]; st.anzahlHand = !!p0 && ptSumme(st.felder) > 0 && Number(L.parse(p0.menge)) !== ptSumme(st.felder); }
     return st;
+  }
+  /* Hauptposition der Schulung (Text mit {termine}): bleibt gemerkt, auch wenn sie durch Positionen je Schulungsart ersetzt ist */
+  function hauptPosition(st) {
+    if (!st._haupt) st._haupt = st.positionen.find(function (p) { return !p.reise && !p.art && !p.nacht && /\{termine\}/.test(p.vorlage || ''); }) || null;
+    if (!st._haupt) { var v = vorlage('schulung'), p = v && v.positionen.find(function (x) { return /\{termine\}/.test(x.text); }); if (p) st._haupt = { vorlage: p.text, text: '', menge: 1, preis: p.preis, manuell: false }; }
+    return st._haupt;
   }
   function fuellen(st) {
     if (st.vorlage === 'schulung') { schulungFelder(st.felder); st.felder.termine = termineText(st.felder); }
+    if (st.vorlage === 'cso') { csoFelder(st.felder); st.felder.leistungen = leistungenText(st.felder); }
     st.positionen.forEach(function (p) { if (!p.manuell) p.text = ausVorlage(p.vorlage, st.felder); });
+    var pg = preiseGelten(st);
     if (st.vorlage === 'schulung') {
-      var nT = termineDa(st.felder).length;
-      if (nT > 0 && !st.anzahlHand && st.positionen[0] && !st.positionen[0].reise) st.positionen[0].menge = nT;
-      var n = Number(L.parse(st.positionen[0] && st.positionen[0].menge)) || 0;
-      st.positionen.forEach(function (p) { if (/Administrationspauschale/.test(p.vorlage || p.text)) p.menge = n; });
-      st.positionen = st.positionen.filter(function (p) { return !p.reise; });
-      /* jede Reisestrecke wird eine eigene Position, direkt nach der Schulung */
-      var an = 1;
+      var tDa = termineDa(st.felder), nT = tDa.length, haupt = hauptPosition(st);
+      var mitArt = !!pg && tDa.some(function (t) { return artVon(pg, t.art); });
+      if (haupt && !haupt.manuell) haupt.text = ausVorlage(haupt.vorlage, st.felder);
+      if (haupt && nT > 0 && !st.anzahlHand) haupt.menge = nT;
+      st.positionen = st.positionen.filter(function (p) { return !p.reise && !p.art && !p.nacht && p !== haupt; });
+      /* ab der Preisliste: je Schulungsart eine Position (Anzahl × Preis laut Liste), die Termine darunter */
+      var vorn = [];
+      if (mitArt) {
+        var gruppen = [], idx = {};
+        tDa.forEach(function (t) { var a = artVon(pg, t.art); if (!a) return; if (!(a.id in idx)) { idx[a.id] = gruppen.length; gruppen.push({ a: a, t: [] }); } gruppen[idx[a.id]].t.push(t); });
+        var intro = haupt ? R.fuellen(String(haupt.vorlage || '').replace(/\s*\{termine\}/, ''), st.felder).trim() : '';
+        gruppen.forEach(function (g, i) {
+          vorn.push({ art: true, manuell: true, text: (i === 0 && intro ? intro + '\n' : '') + g.a.text + ':\n' + g.t.map(function (x) { return [String(x.datum || '').trim(), String(x.ort || '').trim()].filter(Boolean).join(', '); }).join('\n'), menge: g.t.length, preis: g.a.preis });
+        });
+      } else if (haupt) vorn.push(haupt);
+      var n = mitArt ? nT : Number(L.parse(haupt && haupt.menge)) || 0;
+      st.positionen.forEach(function (p) { if (/Administrationspauschale/.test(p.vorlage || p.text)) { p.menge = n; if (pg) p.preis = pg.admin; } });
+      /* jede Reisestrecke wird eine eigene Position, direkt nach der Schulung; danach die Nächtigung */
+      var kmPreis = pg ? L.n(pg.km) : 0.5;
       st.felder.strecken.forEach(function (r) {
         var km = kmZahl(r.km);
-        if (km > 0) st.positionen.splice(an++, 0, { reise: true, manuell: true, text: 'Reisekosten ' + (leer(r.strecke) ? '' : String(r.strecke).trim() + ', ') + String(km).replace('.', ',') + ' km (€ 0,50/km)', menge: 1, preis: L.r2(km * 0.5) });
+        if (km > 0) vorn.push({ reise: true, manuell: true, text: 'Reisekosten ' + (leer(r.strecke) ? '' : String(r.strecke).trim() + ', ') + String(km).replace('.', ',') + ' km (€ ' + L.fmt(kmPreis) + '/km)', menge: 1, preis: L.r2(km * kmPreis) });
       });
+      var nae = L.parse(st.felder.naechte), tr = L.parse(st.felder.trainer);
+      if (pg && nae > 0) { tr = tr > 0 ? tr : 1; vorn.push({ nacht: true, manuell: true, text: 'Nächtigungspauschale, ' + String(nae).replace('.', ',') + (nae === 1 ? ' Nacht' : ' Nächte') + ' × ' + String(tr).replace('.', ',') + ' Trainer (€ ' + euro0(pg.naechtigung) + ' je Nacht und Trainer)', menge: L.r2(nae * tr), preis: L.n(pg.naechtigung) }); }
+      st.positionen = vorn.concat(st.positionen);
+    }
+    if (st.vorlage === 'cso' && st.positionen[0]) {
+      var pts = ptSumme(st.felder);
+      if (pts > 0 && !st.anzahlHand) st.positionen[0].menge = pts;
+      if (pg && !st.preisHand) st.positionen[0].preis = pg.pt;
     }
     var lz = st.vorlage === 'frei' && st.felder.leistungszeitraum ? st.felder.leistungszeitraum.trim() : '';
     var pos = st.positionen.map(function (p, i) {
@@ -174,17 +250,20 @@
   }
   function fehlendeKd(kd) { return [['name1', 'Name'], ['strasse', 'Straße'], ['ort', 'PLZ und Ort'], ['mail', 'E-Mail'], ['uid', 'UID']].filter(function (x) { return !String(kd[x[0]] || '').trim(); }).map(function (x) { return x[1]; }); }
 
-  function posSig(st) { return st.positionen.map(function (p) { return p.reise ? 'r' : 'p'; }).join(''); }
+  function posSig(st) { return st.positionen.map(function (p) { return p.reise ? 'r' : p.art ? 'a' : p.nacht ? 'n' : 'p'; }).join(''); }
+  function autoPos(p) { return p.reise || p.art || p.nacht; }
   function posHtml(st) {
     return st.positionen.map(function (p, i) {
       var vorl = /\{/.test(p.vorlage || ''), schulung = st.vorlage === 'schulung';
-      var hinweis = p.reise ? '' : !p.manuell && vorl ? '<span class="s">' + (schulung ? 'Die Termine von oben stehen hier automatisch, jeder in einer eigenen Zeile.' : 'Fett gedruckt werden die Angaben oben (Zeitraum).') + '</span>'
+      var hinweis = autoPos(p) ? '' : !p.manuell && vorl ? '<span class="s">' + (schulung ? 'Die Termine von oben stehen hier automatisch, jeder in einer eigenen Zeile.' : 'Fett gedruckt werden die Angaben oben (Zeitraum).') + '</span>'
         : p.manuell && vorl ? '<div class="s">Von Hand geändert – die Angaben von oben werden hier nicht mehr eingesetzt. <button type="button" class="btn small ghost" data-act="re-pos-vorlage" data-i="' + i + '">Wieder aus der Vorlage</button></div>' : '';
-      var mengeL = i === 0 && schulung ? 'Anzahl Schulungen' + (!st.anzahlHand && termineDa(st.felder).length ? ' <span class="hint">= Zahl der Termine</span>' : '') : h(st.mengeLabel || 'Menge');
-      return '<div class="card" style="background:#F8F9F6;padding:12px"><label class="f">Position ' + (i + 1) + (p.reise ? ' (aus der Reisestrecke)' : '') + '<textarea class="in" data-re="pos.' + i + '.text" rows="4"' + (p.reise ? ' disabled' : '') + '>' + h(String(p.text || '').replace(/\*\*/g, '')) + '</textarea></label>' + hinweis +
-        '<div class="grid"><label class="f">' + mengeL + '<input class="in" inputmode="decimal" data-re="pos.' + i + '.menge" value="' + h(String(p.menge).replace('.', ',')) + '"' + (p.reise || (schulung && i > 0) ? ' disabled' : '') + '></label>' +
-        '<label class="f">Einzelpreis netto €<input class="in" inputmode="decimal" data-re="pos.' + i + '.preis" value="' + h(L.fmt(p.preis)) + '"' + (p.reise ? ' disabled' : '') + '></label>' +
-        (!p.reise && st.positionen.length > 1 ? '<div style="align-self:end"><button type="button" class="btn small ghost" data-act="re-pos-weg" data-i="' + i + '">Entfernen</button></div>' : '') + '</div></div>';
+      var cso = st.vorlage === 'cso';
+      var mengeL = p.art ? 'Anzahl Schulungen <span class="hint">aus den Terminen</span>' : i === 0 && schulung ? 'Anzahl Schulungen' + (!st.anzahlHand && termineDa(st.felder).length ? ' <span class="hint">= Zahl der Termine</span>' : '') : i === 0 && cso ? 'Personentage' + (!st.anzahlHand && ptSumme(st.felder) > 0 ? ' <span class="hint">= Summe der Leistungen</span>' : '') : p.nacht ? 'Nächte × Trainer' : h(st.mengeLabel || 'Menge');
+      var herkunft = p.reise ? ' (aus der Reisestrecke)' : p.art ? ' (Preis laut Preisliste)' : p.nacht ? ' (Nächtigung)' : '';
+      return '<div class="card" style="background:#F8F9F6;padding:12px"><label class="f">Position ' + (i + 1) + herkunft + '<textarea class="in" data-re="pos.' + i + '.text" rows="4"' + (autoPos(p) ? ' disabled' : '') + '>' + h(String(p.text || '').replace(/\*\*/g, '')) + '</textarea></label>' + hinweis +
+        '<div class="grid"><label class="f">' + mengeL + '<input class="in" inputmode="decimal" data-re="pos.' + i + '.menge" value="' + h(String(p.menge).replace('.', ',')) + '"' + (autoPos(p) || (schulung && i > 0) ? ' disabled' : '') + '></label>' +
+        '<label class="f">Einzelpreis netto €<input class="in" inputmode="decimal" data-re="pos.' + i + '.preis" value="' + h(L.fmt(p.preis)) + '"' + (autoPos(p) ? ' disabled' : '') + '></label>' +
+        (!autoPos(p) && st.positionen.length > 1 ? '<div style="align-self:end"><button type="button" class="btn small ghost" data-act="re-pos-weg" data-i="' + i + '">Entfernen</button></div>' : '') + '</div></div>';
     }).join('');
   }
   function groesse(t) { if (!t) return; t.style.height = 'auto'; t.style.height = Math.max(84, t.scrollHeight + 2) + 'px'; }
@@ -208,15 +287,31 @@
       if (st.vorlage === 'ifms') felder = feld('von', 'Zeitraum von', 'TT.MM.JJJJ') + feld('bis', 'Zeitraum bis', 'TT.MM.JJJJ');
       else if (st.vorlage === 'oegk') felder = feld('zeitraum', 'Zeitraum', '01. Nov – 30. Nov. 2026');
       else if (st.vorlage === 'schulung') {
-        var tl = st.felder.terminListe, sk = st.felder.strecken;
-        felder = '<div class="voll"><div class="f-titel">Termine und Ort <span class="hint">jeder Termin eine Zeile</span></div>' + tl.map(function (x, i) {
-          return '<div class="re-zeile t"><input class="in" data-re="tl.' + i + '.datum" value="' + h(x.datum || '') + '" placeholder="TT.MM.JJJJ" aria-label="Datum Termin ' + (i + 1) + '"><input class="in" data-re="tl.' + i + '.ort" value="' + h(x.ort || '') + '" placeholder="Ort, z. B. LS Linz oder Online" aria-label="Ort Termin ' + (i + 1) + '">' +
-            (tl.length > 1 ? '<button type="button" class="btn small ghost" data-act="re-termin-weg" data-i="' + i + '" aria-label="Termin ' + (i + 1) + ' entfernen">✕</button>' : '<span></span>') + '</div>';
+        var tl = st.felder.terminListe, sk = st.felder.strecken, pgS = preiseGelten(st);
+        var artWahl = function (x, i) {
+          if (!pgS) return '';
+          var grp = '', opts = '<option value="">Schulungsart wählen …</option>' + pgS.schulungen.map(function (a) {
+            var o = (a.gruppe !== grp ? (grp ? '</optgroup>' : '') + '<optgroup label="' + h(a.gruppe) + '">' : '') + '<option value="' + h(a.id) + '"' + (x.art === a.id ? ' selected' : '') + '>' + h(a.text) + ' – € ' + euro0(a.preis) + '</option>'; grp = a.gruppe; return o;
+          }).join('') + (grp ? '</optgroup>' : '');
+          return '<select class="in" data-re="tl.' + i + '.art" aria-label="Schulungsart Termin ' + (i + 1) + '" style="grid-column:1/-1">' + opts + '</select>';
+        };
+        felder = '<div class="voll"><div class="f-titel">Termine und Ort <span class="hint">jeder Termin eine Zeile' + (pgS ? ', mit Schulungsart (Preis laut Preisliste)' : '') + '</span></div>' + tl.map(function (x, i) {
+          return '<div class="re-zeile t"' + (pgS ? ' style="row-gap:6px"' : '') + '><input class="in" data-re="tl.' + i + '.datum" value="' + h(x.datum || '') + '" placeholder="TT.MM.JJJJ" aria-label="Datum Termin ' + (i + 1) + '"><input class="in" data-re="tl.' + i + '.ort" value="' + h(x.ort || '') + '" placeholder="Ort, z. B. LS Linz oder Online" aria-label="Ort Termin ' + (i + 1) + '">' +
+            (tl.length > 1 ? '<button type="button" class="btn small ghost" data-act="re-termin-weg" data-i="' + i + '" aria-label="Termin ' + (i + 1) + ' entfernen">✕</button>' : '<span></span>') + artWahl(x, i) + '</div>';
         }).join('') + '<button type="button" class="btn small" data-act="re-termin-neu">+ Termin</button></div>' +
+          (pgS ? '<div class="voll"><div class="f-titel">Nächtigung, wenn erforderlich <span class="hint">€ ' + euro0(pgS.naechtigung) + ' je Nacht und Trainer</span></div><div class="re-zeile k"><input class="in" data-re="felder.naechte" value="' + h(st.felder.naechte || '') + '" placeholder="Nächte" inputmode="decimal" aria-label="Nächte"><input class="in" data-re="felder.trainer" value="' + h(st.felder.trainer || '') + '" placeholder="Trainer (1)" inputmode="decimal" aria-label="Trainer"><span></span></div></div>' : '') +
           '<div class="voll"><div class="f-titel">Reisestrecken, wenn vor Ort <span class="hint">jede Strecke eine Zeile, € 0,50/km</span></div>' + sk.map(function (x, i) {
           return '<div class="re-zeile k"><input class="in" data-re="sk.' + i + '.strecke" value="' + h(x.strecke || '') + '" placeholder="z. B. 03.12. Wien – Linz – Wien" aria-label="Strecke ' + (i + 1) + '"><input class="in" data-re="sk.' + i + '.km" value="' + h(x.km || '') + '" placeholder="km" inputmode="decimal" aria-label="Kilometer Strecke ' + (i + 1) + '">' +
             (sk.length > 1 ? '<button type="button" class="btn small ghost" data-act="re-strecke-weg" data-i="' + i + '" aria-label="Strecke ' + (i + 1) + ' entfernen">✕</button>' : '<span></span>') + '</div>';
         }).join('') + '<button type="button" class="btn small" data-act="re-strecke-neu">+ Strecke</button></div>';
+      }
+      else if (st.vorlage === 'cso') {
+        var ll = st.felder.leistungListe;
+        felder = '<div class="span2">' + feld('zeitraum', 'Zeitraum', 'z. B. 01. Jän – 31. Jän. 2027') + '</div>' +
+          '<div class="voll"><div class="f-titel">Leistungen <span class="hint">jede Tätigkeit eine Zeile, Personentage (8 Std.) – € ' + euro0((preiseGelten(st) || {}).pt || (st.positionen[0] || {}).preis || 1690) + ' je PT</span></div>' + ll.map(function (x, i) {
+            return '<div class="re-zeile t" style="grid-template-columns:110px 1fr 70px auto"><input class="in" data-re="ll.' + i + '.datum" value="' + h(x.datum || '') + '" placeholder="TT.MM.JJJJ" aria-label="Datum Leistung ' + (i + 1) + '"><input class="in" data-re="ll.' + i + '.text" value="' + h(x.text || '') + '" placeholder="Tätigkeit, z. B. Begehung Standort Linz" aria-label="Tätigkeit ' + (i + 1) + '"><input class="in" data-re="ll.' + i + '.pt" value="' + h(x.pt || '') + '" placeholder="PT" inputmode="decimal" aria-label="Personentage ' + (i + 1) + '">' +
+              (ll.length > 1 ? '<button type="button" class="btn small ghost" data-act="re-leistung-weg" data-i="' + i + '" aria-label="Leistung ' + (i + 1) + ' entfernen">✕</button>' : '<span></span>') + '</div>';
+          }).join('') + '<button type="button" class="btn small" data-act="re-leistung-neu">+ Leistung</button></div>';
       }
       else felder = '<div class="span2">' + feld('leistungszeitraum', 'Leistungszeitraum', 'z. B. November 2026') + '</div>';
       var kdFelder = KD_FELDER.map(function (f) { return '<label class="f">' + f[1] + '<input class="in' + (fe.indexOf({ name1: 'Name', strasse: 'Straße', ort: 'PLZ und Ort', mail: 'E-Mail', uid: 'UID' }[f[0]]) >= 0 ? ' bad' : '') + '" data-re="kd.' + f[0] + '" placeholder="' + h(f[2]) + '" value="' + h(st.kd[f[0]] === undefined ? '' : st.kd[f[0]]) + '"></label>'; }).join('');
@@ -246,8 +341,8 @@
   /* Eingaben ins Formular übernehmen, ohne die Seite neu aufzubauen */
   function setze(pfad, wert) {
     var st = S.re, p = pfad.split('.');
-    if (p[0] === 'pos') { var pos = st.positionen[+p[1]]; if (!pos) return; pos[p[2]] = wert; if (p[2] === 'text') pos.manuell = true; if (pfad === 'pos.0.menge' && st.vorlage === 'schulung') st.anzahlHand = true; }
-    else if (p[0] === 'tl' || p[0] === 'sk') { var z = (p[0] === 'tl' ? st.felder.terminListe : st.felder.strecken)[+p[1]]; if (z) z[p[2]] = wert; }
+    if (p[0] === 'pos') { var pos = st.positionen[+p[1]]; if (!pos) return; pos[p[2]] = wert; if (p[2] === 'text') pos.manuell = true; if (pfad === 'pos.0.menge' && (st.vorlage === 'schulung' || st.vorlage === 'cso')) st.anzahlHand = true; if (pfad === 'pos.0.preis' && st.vorlage === 'cso') st.preisHand = true; if (pos === st._haupt && p[2] === 'menge') st.anzahlHand = true; }
+    else if (p[0] === 'tl' || p[0] === 'sk' || p[0] === 'll') { var z = (p[0] === 'tl' ? st.felder.terminListe : p[0] === 'sk' ? st.felder.strecken : st.felder.leistungListe)[+p[1]]; if (z) z[p[2]] = wert; if (p[0] === 'll' && p[2] === 'pt') st.anzahlHand = false; }
     else if (p[0] === 'felder') st.felder[p[1]] = wert;
     else if (p[0] === 'kd') st.kd[p[1]] = wert;
     else st[p[0]] = wert;
@@ -260,6 +355,9 @@
     clearTimeout(tick);
     tick = setTimeout(function () {
       if (!S.re) return;
+      var pgAn = !!preiseGelten(S.re);
+      if (S.re._pg !== undefined && S.re._pg !== pgAn) { S.re._pg = pgAn; APP.render(); fokus('datum'); return; }
+      S.re._pg = pgAn;
       fuellen(S.re);
       var box = document.getElementById('re-pos');
       if (box && box.dataset.sig !== posSig(S.re)) {
@@ -269,9 +367,9 @@
       } else {
         APP.$$('#re-pos [data-re]').forEach(function (t) {
           var k = t.dataset.re.split('.'), p = S.re.positionen[+k[1]]; if (!p || document.activeElement === t) return;
-          if (k[2] === 'text' && (!p.manuell || p.reise)) { t.value = String(p.text || '').replace(/\*\*/g, ''); groesse(t); }
+          if (k[2] === 'text' && (!p.manuell || autoPos(p))) { t.value = String(p.text || '').replace(/\*\*/g, ''); groesse(t); }
           else if (k[2] === 'menge') t.value = String(p.menge).replace('.', ',');
-          else if (k[2] === 'preis' && p.reise) t.value = L.fmt(p.preis);
+          else if (k[2] === 'preis') t.value = L.fmt(p.preis);
         });
       }
       var v = document.getElementById('inv-vorschau'); if (v) v.innerHTML = vorschauHtml(S.re);
@@ -289,6 +387,8 @@
   APP.A['re-termin-weg'] = function (el) { S.re.felder.terminListe.splice(+el.dataset.i, 1); S.re.anzahlHand = false; APP.render(); };
   APP.A['re-strecke-neu'] = function () { var l = S.re.felder.strecken; l.push({ strecke: '', km: '' }); APP.render(); fokus('sk.' + (l.length - 1) + '.strecke'); };
   APP.A['re-strecke-weg'] = function (el) { S.re.felder.strecken.splice(+el.dataset.i, 1); APP.render(); };
+  APP.A['re-leistung-neu'] = function () { var l = S.re.felder.leistungListe; l.push({ datum: '', text: '', pt: '' }); S.re.anzahlHand = false; APP.render(); fokus('ll.' + (l.length - 1) + '.datum'); };
+  APP.A['re-leistung-weg'] = function (el) { S.re.felder.leistungListe.splice(+el.dataset.i, 1); S.re.anzahlHand = false; APP.render(); };
   APP.A['re-abbrechen'] = function () { S.re = null; APP.go('ausgang'); };
 
   function pruefen(st, ausstellen) {
@@ -298,6 +398,13 @@
     if (st.netto <= 0) e.push('Bitte Menge und Preis eintragen.');
     var ohneTermine = st.vorlage === 'schulung' && !termineDa(st.felder).length;
     if (ohneTermine) e.push('Bitte mindestens einen Termin mit Datum und Ort eintragen.');
+    var pgP = preiseGelten(st);
+    if (st.vorlage === 'schulung' && pgP && !ohneTermine && termineDa(st.felder).some(function (t) { return !artVon(pgP, t.art); })) e.push('Bitte bei jedem Termin die Schulungsart wählen (Preis laut Preisliste ab ' + L.datum(pgP.ab) + ').');
+    if (st.vorlage === 'schulung' && pgP && !leer(st.felder.naechte) && !(L.parse(st.felder.naechte) > 0)) e.push('„' + String(st.felder.naechte).trim() + '“ ist keine Zahl der Nächte.');
+    if (st.vorlage === 'cso') {
+      if (!leistungenDa(st.felder).length) e.push('Bitte mindestens eine Leistung eintragen.');
+      leistungenDa(st.felder).forEach(function (x) { if (leer(x.text)) e.push('Bei einer Leistung fehlt die Tätigkeit.'); else if (!ptText(x.pt)) e.push('Bei „' + String(x.text).trim() + '“ fehlen die Personentage.'); });
+    }
     if (st.vorlage === 'schulung') st.felder.strecken.forEach(function (r) {
       if (!leer(r.km) && !(kmZahl(r.km) > 0)) e.push('„' + String(r.km).trim() + '“ ist keine Kilometerzahl.');
       else if (!leer(r.strecke) && !(kmZahl(r.km) > 0)) e.push('Bei der Strecke „' + String(r.strecke).trim() + '“ fehlen die Kilometer.');
@@ -317,7 +424,7 @@
     var row = {
       jahr: +d.slice(0, 4), datum: d, kunde_id: st.kunde_id, kunde: k ? k.kurz : (kd.name1 || 'Kunde'), vorlage: st.vorlage,
       empfaenger: { name1: kd.name1, name2: kd.name2, name2Bold: true, strasse: kd.strasse, ort: kd.ort, mail: kd.mail, bestellnr: kd.bestellnr, ansprech: kd.ansprech, uid: kd.uid, felder: st.felder },
-      positionen: st.positionen.map(function (p, i) { return { text: st.pos[i].text, menge: st.pos[i].menge, preis: st.pos[i].preis, vorlage: p.vorlage || null, reise: !!p.reise }; }),
+      positionen: st.positionen.map(function (p, i) { return { text: st.pos[i].text, menge: st.pos[i].menge, preis: st.pos[i].preis, vorlage: p.vorlage || null, reise: !!p.reise, art: !!p.art, nacht: !!p.nacht }; }),
       zeitraum: st.vorlage === 'schulung' ? termineDa(st.felder).map(function (x) { return String(x.datum || '').trim(); }).filter(Boolean).join(', ') || null
         : st.felder.zeitraum || (st.felder.von ? st.felder.von + ' – ' + st.felder.bis : st.felder.leistungszeitraum || null),
       netto: st.netto, ust: st.ust, brutto: st.brutto, ziel: Number(st.kd.ziel) || 14, notiz: st.notiz || null, entwurf: true, quelle: 'app'
