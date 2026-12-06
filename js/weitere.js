@@ -315,16 +315,17 @@
     render: function () {
       var ich = APP.ich();
       var offen = D.fragen.filter(function (f) { return !f.erledigt; }).sort(function (a, b) { return b.created_at.localeCompare(a.created_at); });
-      var fertig = D.fragen.filter(function (f) { return f.erledigt; }).sort(function (a, b) { return b.updated_at.localeCompare(a.updated_at); }).slice(0, 30);
+      var alleFertig = D.fragen.filter(function (f) { return f.erledigt && !APP.frageWeg(f); }).sort(function (a, b) { return b.updated_at.localeCompare(a.updated_at); });
+      var fertig = alleFertig.slice(0, 30);
       var karte = function (f) {
         var bz = bezug(f);
         return '<div class="item"><div class="grow"><span class="s">' + APP.name(f.von) + ' an ' + APP.name(f.an || (f.von === 'j' ? 'd' : 'j')) + ' · ' + L.datum(f.created_at.slice(0, 10)) + '</span><span class="t" style="font-weight:500">' + h(f.text) + '</span>' +
           (bz ? '<a href="#" ' + bz.act + '>' + h(bz.text) + '</a>' : '') + (f.antwort ? '<span class="s">Antwort ' + APP.name(f.antwort_von) + ': <span style="color:var(--ink)">' + h(f.antwort) + '</span></span>' : '') + '</div>' +
-          (!f.erledigt ? '<div class="chips">' + (!f.antwort && f.von !== ich ? '<button type="button" class="btn small pri" data-act="frage-antworten" data-id="' + f.id + '">Antworten</button>' : '') + '<button type="button" class="btn small" data-act="frage-erledigt" data-id="' + f.id + '">Erledigt</button></div>' : '') + '</div>';
+          (!f.erledigt ? '<div class="chips">' + (!f.antwort && f.von !== ich ? '<button type="button" class="btn small pri" data-act="frage-antworten" data-id="' + f.id + '">Antworten</button>' : '') + '<button type="button" class="btn small" data-act="frage-erledigt" data-id="' + f.id + '">Erledigt</button></div>' : '<div class="chips"><button type="button" class="btn small ghost" data-act="frage-weg" data-id="' + f.id + '">Entfernen</button></div>') + '</div>';
       };
       return '<div class="top"><div><h1>Rückfragen</h1><div class="s">Fragen zwischen ' + APP.name('j') + ' und ' + APP.name('d') + '. Jede Frage hängt am Beleg, an der Bankbuchung oder Rechnung.</div></div><div class="acts"><button type="button" class="btn" data-act="frage-allgemein">Allgemeine Frage</button></div></div>' +
         '<div class="card flat"><div class="head"><h2>Offen · ' + offen.length + '</h2></div><div class="list">' + (offen.length ? offen.map(karte).join('') : '<div class="empty">Keine offenen Fragen.</div>') + '</div></div>' +
-        (fertig.length ? '<div class="card flat"><div class="head"><h2>Erledigt</h2></div><div class="list">' + fertig.map(karte).join('') + '</div></div>' : '');
+        (fertig.length ? '<div class="card flat"><div class="head"><h2>Erledigt · ' + alleFertig.length + '</h2><button type="button" class="btn small ghost" data-act="frage-weg-alle">Alle entfernen</button></div><div class="list">' + fertig.map(karte).join('') + '</div></div>' : '');
     }
   };
   APP.A['frage-allgemein'] = function () {

@@ -475,12 +475,12 @@
     return zurueckNote(g) + pruefNote(g) + autoNote + fremdNote + anzNote + (t.length ? '<div class="note blue"><b>Von der App gelesen.</b> ' + t.join(' ') + '</div>' : '') + bisher + doppel;
   }
   function fragenBlock(tabelle, ids) {
-    var fr = D.fragen.filter(function (f) { return f.tabelle === tabelle && ids.indexOf(f.datensatz) >= 0; });
+    var fr = D.fragen.filter(function (f) { return f.tabelle === tabelle && ids.indexOf(f.datensatz) >= 0 && !APP.frageWeg(f); });
     return '<div class="card" style="padding:12px;background:#F8F9F6"><h3>Rückfragen</h3>' +
       (fr.length ? fr.map(function (f) {
-        return '<div style="border-top:1px solid var(--line);padding-top:8px"><div class="s">' + APP.name(f.von) + ' · ' + L.datum(f.created_at.slice(0, 10)) + (f.erledigt ? ' · erledigt' : '') + '</div><div>' + h(f.text) + '</div>' +
+        return '<div data-frage="' + f.id + '" style="border-top:1px solid var(--line);padding-top:8px"><div class="s">' + APP.name(f.von) + ' · ' + L.datum(f.created_at.slice(0, 10)) + (f.erledigt ? ' · erledigt' : '') + '</div><div>' + h(f.text) + '</div>' +
           (f.antwort ? '<div class="s" style="margin-top:4px">Antwort ' + APP.name(f.antwort_von) + ': <span style="color:var(--ink)">' + h(f.antwort) + '</span></div>' : '') +
-          (!f.erledigt ? '<div class="chips" style="margin-top:6px">' + (!f.antwort && f.von !== APP.ich() ? '<button type="button" class="btn small" data-act="frage-antworten" data-id="' + f.id + '">Antworten</button>' : '') + '<button type="button" class="btn small ghost" data-act="frage-erledigt" data-id="' + f.id + '">Erledigt</button></div>' : '') + '</div>';
+          (!f.erledigt ? '<div class="chips" style="margin-top:6px">' + (!f.antwort && f.von !== APP.ich() ? '<button type="button" class="btn small" data-act="frage-antworten" data-id="' + f.id + '">Antworten</button>' : '') + '<button type="button" class="btn small ghost" data-act="frage-erledigt" data-id="' + f.id + '">Erledigt</button></div>' : '<div class="chips" style="margin-top:6px"><button type="button" class="btn small ghost" data-act="frage-weg" data-id="' + f.id + '">Entfernen</button></div>') + '</div>';
       }).join('') : '<div class="s">Noch keine.</div>') +
       '<div style="display:flex;gap:8px;margin-top:6px"><input class="in" id="neue-frage" placeholder="Frage an ' + (APP.ich() === 'j' ? 'Dagmar' : 'Jürgen') + '"><button type="button" class="btn" data-act="frage-stellen" data-t="' + tabelle + '" data-id="' + ids[0] + '">Fragen</button></div></div>';
   }
@@ -966,6 +966,31 @@
         APP.schliessen(); APP.ok('Antwort gespeichert.'); APP.fn('erinnerungen', {}, 'jetzt').catch(function () {}); APP.render();
       });
     });
+  };
+  /* Erledigte Rückfragen aus der eigenen Ansicht entfernen: Sie bleiben gespeichert und im Protokoll, nur diese Person sieht sie nicht mehr */
+  APP.frageWeg = function (f) { return !!f.erledigt && (f.ausgeblendet || []).indexOf(APP.ich()) >= 0; };
+  function frageAusblenden(liste) {
+    var ich = APP.ich();
+    return Promise.all(liste.filter(function (f) { return f.erledigt && !APP.frageWeg(f); }).map(function (f) {
+      return APP.upd('fragen', { id: f.id }, { ausgeblendet: (f.ausgeblendet || []).concat([ich]) });
+    }));
+  }
+  APP.A['frage-weg'] = function (el) {
+    var f = D.fragen.find(function (x) { return x.id === el.dataset.id; });
+    if (!f || !f.erledigt) return;
+    frageAusblenden([f]).then(function () {
+      APP.toast('Entfernt.');
+      var im = document.querySelector('dialog [data-frage="' + f.id + '"]'); if (im) im.remove();
+      APP.render();
+    }).catch(APP.fehler);
+  };
+  APP.A['frage-weg-alle'] = function (el) {
+    var liste = D.fragen.filter(function (f) { return f.erledigt && !APP.frageWeg(f); });
+    if (!liste.length) return;
+    APP.bestaetigen('Alle <b>' + liste.length + '</b> erledigten Rückfragen aus deiner Ansicht entfernen? Gespeichert bleiben sie trotzdem.', 'Entfernen').then(function (ok) {
+      if (!ok) return;
+      return frageAusblenden(liste).then(function () { APP.toast('Entfernt.'); APP.render(); });
+    }).catch(APP.fehler);
   };
   APP.A['frage-erledigt'] = function (el) {
     APP.upd('fragen', { id: el.dataset.id }, { erledigt: true }).then(function () { APP.toast('Erledigt.'); APP.schliessen(); APP.render(); }).catch(APP.fehler);
