@@ -16,14 +16,28 @@
   /* FinanzOnline nimmt nur Ziffern und Komma: keine Tausenderpunkte */
   function fo(x) { var v = L.r2(x); return (v < 0 ? '-' : '') + Math.abs(v).toFixed(2).replace('.', ','); }
   /* Innergemeinschaftlicher Erwerb: je Steuersatz eine Kennzahl mit der Bemessungsgrundlage (070 = Summe davon) */
-  var IG_KZ = { 20: '072', 10: '073', 13: '008', 19: '088' };
+  /* Laut U30 und BMF-Prüfregel: KZ 008 + 072 + 073 + 088 + 125 = KZ 070 − 071. Österreichische Sätze; 4,9 % (KZ 125) erst ab 07/2026.
+     088 (19 %) gilt nur für Jungholz und Mittelberg und wird hier bewusst nicht vergeben. */
+  function igKz(satz, j, m) { return satz === 20 ? '072' : satz === 10 ? '073' : satz === 13 ? '008' : satz === 4.9 && j * 12 + m >= 2026 * 12 + 7 ? '125' : null; }
   function igZeilen(u) {
     var g = {};
     (u.ig || []).forEach(function (b) { var satz = b.steuersatz ? L.n(b.steuersatz) : 20; g[satz] = (g[satz] || 0) + L.n(b.netto); });
-    return Object.keys(g).sort(function (a, b) { return b - a; }).map(function (satz) {
-      var bmg = L.r2(g[satz]);
-      return [IG_KZ[satz] || '???', 'davon zu versteuern mit ' + satz + ' % (Bemessungsgrundlage) <span class="s">· Steuer ' + L.fmt(L.r2(bmg * satz / 100)) + ' rechnet FinanzOnline</span>', bmg];
+    return Object.keys(g).map(Number).sort(function (a, b) { return b - a; }).map(function (satz) {
+      var bmg = L.r2(g[satz]), code = igKz(satz, u.jahr, u.monat);
+      return [code || '–', 'davon zu versteuern mit ' + String(satz).replace('.', ',') + ' % (Bemessungsgrundlage) <span class="s">· Steuer ' + L.fmt(L.r2(bmg * satz / 100)) + (code ? ' rechnet FinanzOnline' : '') + '</span>', bmg, !code, satz];
     });
+  }
+  /* Was FinanzOnline ablehnen würde, bevor man es abtippt */
+  function formularWarnungen(u) {
+    var w = [];
+    var nicht20 = (u.umsaetze || []).filter(function (a) { return Math.abs(L.n(a.ust) - L.r2(L.n(a.netto) * 0.2)) > 0.02; });
+    if (nicht20.length) w.push('Rechnung ' + nicht20.map(function (a) { return h(a.nr); }).join(', ') + ' hat nicht 20 % Umsatzsteuer. Die App trägt alle Umsätze unter 022 (20 %) ein; FinanzOnline verlangt aber je Steuersatz die eigene Kennzahl bzw. steuerfreie Umsätze gesondert. So nicht abschicken, bitte mit CNC klären.');
+    igZeilen(u).filter(function (z) { return z[3]; }).forEach(function (z) {
+      w.push('Innergemeinschaftlicher Erwerb mit ' + String(z[4]).replace('.', ',') + ' %: Das ist kein österreichischer Steuersatz für diesen Monat. Beim Erwerb gilt der österreichische Satz (meist 20 %). Bitte den Steuersatz im Beleg korrigieren.');
+    });
+    var neg = ['000', '022', '057', '060', '065', '066', '070'].filter(function (k) { return u.kz[k] < 0; });
+    if (neg.length) w.push('Kennzahl ' + neg.join(', ') + ' ist negativ (z. B. Gutschrift). Laut Ausfüllhilfe U 30a kommt dann 0 in die Kennzahl und der Betrag als Berichtigung in 090 bzw. 067. Bitte mit CNC klären.');
+    return w;
   }
   function uvaStatus(u) {
     if (u.bezahlt) return '<span class="chip ok">bezahlt' + (u.zahlung ? ' ' + L.datumKurz(u.zahlung.datum) : '') + '</span>';
@@ -61,11 +75,13 @@
     if (bank) warn.push(bank + ' Bankbuchung(en) ohne Beleg.');
     if (u.unklar.length) warn.push(u.unklar.length + ' Belegzeile(n) unklar, sind vorläufig mitgerechnet.');
     if (u.wartet.length) APP.wartetText(L.gruppen(u.wartet)).forEach(function (t) { warn.push(t); });
+    var fw = formularWarnungen(u);
     var zeile = function (code, text, v) {
       return '<span class="code">' + code + '</span><span>' + text + '</span><span class="val">' + fo(v) + '</span><button type="button" class="btn small" data-act="kopieren" data-v="' + fo(v) + '" aria-label="Wert ' + code + ' kopieren">Kopieren</button>';
     };
     var kz = KZ.map(function (k) {
       if (k[0] === 'ig') return u.kz['070'] ? igZeilen(u).map(function (z) { return zeile(z[0], z[1], z[2]); }).join('') : '';
+      if (k[0] === '000') return zeile(k[0], k[1] + ' <span class="s">· immer eintragen, auch 0,00</span>', u.kz['000']);
       var v = u.kz[k[0]];
       if (!v && ['057', '070', '065', '066'].indexOf(k[0]) >= 0) return '';
       return zeile(k[0], k[1], v);
@@ -76,7 +92,7 @@
     var bel = function (b) { return '<button type="button" class="item" style="padding:8px 0" data-act="beleg" data-g="' + b.gruppe + '"><div class="grow"><span>' + h(b.lieferant) + ' <span class="s">' + (L.belegNr(b) || 'neu') + ' · ' + h(b.text) + '</span></span></div><span class="amt">' + L.fmt(b.netto) + '</span></button>'; };
     return '<div class="card"><div class="head"><div><h2>UVA ' + L.MONATE[m] + ' ' + j + '</h2><div class="s">fällig am ' + L.datum(u.faellig) + ' · Steuernummer ' + h((D.einst.steuer || {}).stnr || '') + '</div></div>' +
       '<div style="text-align:right"><div class="s">' + (u.zahllast < 0 ? 'Gutschrift' : 'Zahllast') + '</div><div style="font-family:var(--head);font-size:30px;font-weight:600">' + L.eur(Math.abs(u.zahllast)) + '</div></div></div>' +
-      (warn.length ? '<div class="note warn">' + warn.join('<br>') + '</div>' : '') + gemeldet + bezahlt + (mo.notiz ? '<div class="note">' + h(mo.notiz) + '</div>' : '') +
+      (warn.length ? '<div class="note warn">' + warn.join('<br>') + '</div>' : '') + (fw.length ? '<div class="note bad" id="uva-formular"><b>FinanzOnline würde das ablehnen:</b><br>' + fw.join('<br>') + '</div>' : '') + gemeldet + bezahlt + (mo.notiz ? '<div class="note">' + h(mo.notiz) + '</div>' : '') +
       '<p class="s" style="margin:0">So eintragen: FinanzOnline → Eingaben → Anträge → Umsatzsteuervoranmeldung (U30) für ' + L.MONATE[m] + ' ' + j + '.</p>' +
       '<div class="kz">' + kz + '<span class="code">095</span><span><b>' + (u.zahllast < 0 ? 'Überschuss (Gutschrift)' : 'Zahllast') + '</b></span><span class="val"><b>' + fo(u.zahllast) + '</b></span><span></span></div>' +
       '<p class="s" style="margin:4px 0 0">Beträge ohne Tausenderpunkt, so wie FinanzOnline sie annimmt. Leere Kennzahlen in FinanzOnline frei lassen.</p>' +
