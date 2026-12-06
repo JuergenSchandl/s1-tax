@@ -7,12 +7,24 @@
     ['000', 'Gesamtbetrag der Lieferungen und sonstigen Leistungen (netto)'],
     ['022', 'davon zu versteuern mit 20 % (Bemessungsgrundlage)'],
     ['057', 'Steuerschuld nach § 19 Abs. 1 (Reverse Charge), Steuerbetrag'],
-    ['070', 'Innergemeinschaftliche Erwerbe, Gesamtbetrag'],
-    ['072', 'davon 20 %, Steuerbetrag'],
+    ['070', 'Innergemeinschaftliche Erwerbe, Gesamtbetrag der Bemessungsgrundlagen'],
+    ['ig', ''],
     ['060', 'Gesamtbetrag der Vorsteuern'],
     ['065', 'Vorsteuern aus dem innergemeinschaftlichen Erwerb'],
     ['066', 'Vorsteuern aus Reverse Charge (§ 19 Abs. 1)']
   ];
+  /* FinanzOnline nimmt nur Ziffern und Komma: keine Tausenderpunkte */
+  function fo(x) { var v = L.r2(x); return (v < 0 ? '-' : '') + Math.abs(v).toFixed(2).replace('.', ','); }
+  /* Innergemeinschaftlicher Erwerb: je Steuersatz eine Kennzahl mit der Bemessungsgrundlage (070 = Summe davon) */
+  var IG_KZ = { 20: '072', 10: '073', 13: '008', 19: '088' };
+  function igZeilen(u) {
+    var g = {};
+    (u.ig || []).forEach(function (b) { var satz = b.steuersatz ? L.n(b.steuersatz) : 20; g[satz] = (g[satz] || 0) + L.n(b.netto); });
+    return Object.keys(g).sort(function (a, b) { return b - a; }).map(function (satz) {
+      var bmg = L.r2(g[satz]);
+      return [IG_KZ[satz] || '???', 'davon zu versteuern mit ' + satz + ' % (Bemessungsgrundlage) <span class="s">· Steuer ' + L.fmt(L.r2(bmg * satz / 100)) + ' rechnet FinanzOnline</span>', bmg];
+    });
+  }
   function uvaStatus(u) {
     if (u.bezahlt) return '<span class="chip ok">bezahlt' + (u.zahlung ? ' ' + L.datumKurz(u.zahlung.datum) : '') + '</span>';
     if (u.zahllast <= 0 && u.gemeldet) return '<span class="chip ok">gemeldet</span>';
@@ -49,10 +61,14 @@
     if (bank) warn.push(bank + ' Bankbuchung(en) ohne Beleg.');
     if (u.unklar.length) warn.push(u.unklar.length + ' Belegzeile(n) unklar, sind vorläufig mitgerechnet.');
     if (u.wartet.length) APP.wartetText(L.gruppen(u.wartet)).forEach(function (t) { warn.push(t); });
+    var zeile = function (code, text, v) {
+      return '<span class="code">' + code + '</span><span>' + text + '</span><span class="val">' + fo(v) + '</span><button type="button" class="btn small" data-act="kopieren" data-v="' + fo(v) + '" aria-label="Wert ' + code + ' kopieren">Kopieren</button>';
+    };
     var kz = KZ.map(function (k) {
+      if (k[0] === 'ig') return u.kz['070'] ? igZeilen(u).map(function (z) { return zeile(z[0], z[1], z[2]); }).join('') : '';
       var v = u.kz[k[0]];
-      if (!v && ['057', '070', '072', '065', '066'].indexOf(k[0]) >= 0) return '';
-      return '<span class="code">' + k[0] + '</span><span>' + k[1] + '</span><span class="val">' + L.fmt(v) + '</span><button type="button" class="btn small" data-act="kopieren" data-v="' + L.fmt(v).replace('−', '-') + '" aria-label="Wert ' + k[0] + ' kopieren">Kopieren</button>';
+      if (!v && ['057', '070', '065', '066'].indexOf(k[0]) >= 0) return '';
+      return zeile(k[0], k[1], v);
     }).join('');
     var gemeldet = u.gemeldet ? '<div class="note ok">Gemeldet am ' + L.datum(u.gemeldet) + (u.gemeldetBetrag !== null ? ' mit ' + L.eur(u.gemeldetBetrag) : '') + (u.gemeldetBetrag !== null && Math.abs(u.gemeldetBetrag - u.zahllast) > 0.005 ? ' · <b>heute berechnet ' + L.eur(u.zahllast) + '</b> (Nachträge seit der Meldung)' : '') + '</div>' : '';
     var bezahlt = u.bezahlt ? '<div class="note ok">Bezahlt' + (u.zahlung ? ' am ' + L.datum(u.zahlung.datum) + ': ' + L.eur(-u.zahlung.betrag) : u.bezahltBetrag !== null ? ': ' + L.eur(u.bezahltBetrag) : '') + (u.bezahltBetrag !== null && Math.abs(u.bezahltBetrag - u.zahllast) > 0.005 && u.zahllast > 0 ? ' · Abweichung zur Berechnung ' + L.eur(u.bezahltBetrag - u.zahllast) : '') + '</div>' : '';
@@ -62,7 +78,8 @@
       '<div style="text-align:right"><div class="s">' + (u.zahllast < 0 ? 'Gutschrift' : 'Zahllast') + '</div><div style="font-family:var(--head);font-size:30px;font-weight:600">' + L.eur(Math.abs(u.zahllast)) + '</div></div></div>' +
       (warn.length ? '<div class="note warn">' + warn.join('<br>') + '</div>' : '') + gemeldet + bezahlt + (mo.notiz ? '<div class="note">' + h(mo.notiz) + '</div>' : '') +
       '<p class="s" style="margin:0">So eintragen: FinanzOnline → Eingaben → Anträge → Umsatzsteuervoranmeldung (U30) für ' + L.MONATE[m] + ' ' + j + '.</p>' +
-      '<div class="kz">' + kz + '<span class="code">095</span><span><b>' + (u.zahllast < 0 ? 'Überschuss (Gutschrift)' : 'Zahllast') + '</b></span><span class="val"><b>' + L.fmt(u.zahllast) + '</b></span><span></span></div>' +
+      '<div class="kz">' + kz + '<span class="code">095</span><span><b>' + (u.zahllast < 0 ? 'Überschuss (Gutschrift)' : 'Zahllast') + '</b></span><span class="val"><b>' + fo(u.zahllast) + '</b></span><span></span></div>' +
+      '<p class="s" style="margin:4px 0 0">Beträge ohne Tausenderpunkt, so wie FinanzOnline sie annimmt. Leere Kennzahlen in FinanzOnline frei lassen.</p>' +
       (u.kz['057'] ? '<div class="note blue">Reverse Charge: ' + u.rc.length + ' Rechnung(en) ausländischer Firmen ohne österreichische USt. Steuer und Vorsteuer heben sich auf' + (u.kz['057'] !== u.kz['066'] ? ', außer beim Auto (kein Vorsteuerabzug)' : '') + '.</div>' : '') +
       '<div class="chips">' + (u.gemeldet ? '<button type="button" class="btn" data-act="uva-melden" data-j="' + j + '" data-m="' + m + '" data-aus="1">Meldung zurücknehmen</button>' : '<button type="button" class="btn pri" data-act="uva-melden" data-j="' + j + '" data-m="' + m + '">In FinanzOnline gemeldet</button>') +
       (!u.bezahlt && u.zahllast > 0 ? '<button type="button" class="btn" data-act="uva-bezahlt" data-j="' + j + '" data-m="' + m + '">Bezahlt eintragen</button>' : '') + '<button type="button" class="btn ghost" data-go="monat/' + j + '-' + m + '">Belege ansehen</button></div>' +
