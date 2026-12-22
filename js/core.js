@@ -6,7 +6,7 @@
   var CFG = window.S1_CONFIG || {};
   var L = window.L;
   var APP = window.APP = {
-    VERSION: '2026.12.06c',
+    VERSION: '2026.12.22a',
     CFG: CFG,
     sb: null,
     D: { belege: [], bank: [], ausgang: [], kunden: [], monate: [], einst: {}, fragen: [], hinweise: {}, members: [], reisen: [] },
@@ -267,7 +267,7 @@
 
   /* ---------- Navigation ---------- */
   APP.NAV = [
-    ['uebersicht', 'Übersicht'], ['monat', 'Monate und Belege'], ['bank', 'Bankabgleich'], ['uva', 'Umsatzsteuer'], ['steuer', 'Steuern und Termine'],
+    ['uebersicht', 'Übersicht'], ['monat', 'Monate und Belege'], ['bank', 'Bankabgleich'], ['zahlen', 'Zu bezahlen'], ['uva', 'Umsatzsteuer'], ['steuer', 'Steuern und Termine'],
     ['ausgang', 'Ausgangsrechnungen'], ['abos', 'Abos und Fixkosten'], ['anlagen', 'Anlagen und Garantie'], ['paket', 'Jahrespaket'],
     ['fragen', 'Rückfragen'], ['einstellungen', 'Einstellungen']
   ];
@@ -299,6 +299,7 @@
     var bo = D.bank.filter(function (x) { return x.art === 'offen'; }).length; if (bo) b.bank = bo;
     var fr = D.fragen.filter(function (f) { return !f.erledigt && (!f.antwort ? f.von !== ich : f.von === ich); }).length; if (fr) b.fragen = fr;
     var ar = D.ausgang.filter(function (a) { return a.entwurf || (L.offen(a) && L.tageBis(L.faelligAm(a)) < 0); }).length; if (ar) b.ausgang = ar;
+    var zb = L.zuZahlen(D).filter(function (x) { return x.zahlen && (x.ueberfaellig || (x.tage !== null && x.tage >= 0 && x.tage <= 7)); }).length; if (zb) b.zahlen = zb;
     return b;
   }
   APP.badges = badges;
