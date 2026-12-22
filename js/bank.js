@@ -368,4 +368,57 @@
     };
     i.click();
   };
+
+  /* ---------- Eingangsrechnungen zu bezahlen ---------- */
+  var WEG = { ueberweisung: 'Überweisung', lastschrift: 'Lastschrift / Dauerauftrag', karte: 'Karte' };
+  function zahlZeile(x) {
+    var chip = x.ueberwiesen ? '<span class="chip ok">überwiesen am ' + L.datumKurz(x.ueberwiesen) + '</span>'
+      : !x.zahlen ? '<span class="chip">' + WEG[x.weg] + '</span>'
+      : x.ueberfaellig ? '<span class="chip bad">seit ' + (-x.tage) + ' Tagen fällig</span>'
+      : x.tage === null ? '' : x.tage < 0 ? '<span class="chip warn">fällig seit ' + L.datumKurz(x.faellig) + '</span>' : x.tage === 0 ? '<span class="chip warn">heute fällig</span>' : '<span class="chip' + (x.tage <= 3 ? ' warn' : '') + '">fällig am ' + L.datumKurz(x.faellig) + '</span>';
+    var sub = 'Rechnung vom ' + L.datum(x.datum) + (x.g.rechnungsnr ? ' · Nr. ' + h(x.g.rechnungsnr) : '') + (x.zahlen && x.faelligQuelle === 'standard' ? ' · kein Zahlungsziel gelesen, 14 Tage angenommen' : x.zahlen && x.faelligQuelle === 'hand' ? ' · Fälligkeit von Hand' : '') +
+      (x.nichtGefunden ? ' · <b>im Kontoauszug nicht gefunden</b>' : x.ueberwiesen ? ' · Abbuchung kommt mit dem Kontoauszug' : '');
+    return '<button type="button" class="item" data-act="zahlen-bearbeiten" data-g="' + h(x.gruppe) + '"><div class="grow"><span class="t">' + h(x.lieferant || 'Rechnung') + ' · ' + L.eur(x.brutto) + '</span><span class="s">' + sub + '</span></div>' + chip + APP.icon('pfeil') + '</button>';
+  }
+  APP.V.zahlen = {
+    titel: 'Zu bezahlen',
+    render: function () {
+      var alle = L.zuZahlen(D), bis = L.bankBis(D), je = L.jahresendeZahlen(D);
+      var zahlen = alle.filter(function (x) { return x.weg === 'ueberweisung'; }), auto = alle.filter(function (x) { return x.weg !== 'ueberweisung'; });
+      var summe = zahlen.filter(function (x) { return x.zahlen; }).reduce(function (n, x) { return n + x.brutto; }, 0);
+      return '<div class="top"><div><h1>Zu bezahlen</h1><div class="s">Eingangsrechnungen, die laut Kontoauszug' + (bis ? ' bis ' + L.datum(bis) : '') + ' noch nicht bezahlt sind.</div></div></div>' +
+        (je.liste.length ? '<div class="note warn"><b>Vor Jahresende:</b> ' + je.liste.length + (je.liste.length === 1 ? ' Rechnung' : ' Rechnungen') + ' aus ' + je.jahr + ' (' + L.eur(je.summe) + ') noch nicht bezahlt. Bis 31.12. bezahlt, zählen Ausgabe und Vorsteuer noch für ' + je.jahr + ', sonst erst ' + (je.jahr + 1) + '. Schon überwiesen? Antippen und „Habe überwiesen“ wählen.</div>' : '') +
+        '<div class="card flat"><div class="head"><h2>Selbst überweisen' + (summe ? ' · ' + L.eur(summe) : '') + '</h2></div><div class="list" id="zahlen-liste">' +
+        (zahlen.length ? zahlen.map(zahlZeile).join('') : '<p class="mut" style="margin:8px 0">Nichts offen.</p>') + '</div></div>' +
+        (auto.length ? '<div class="card flat"><div class="head"><h2>Wird abgebucht</h2><span class="s">Lastschrift, Dauerauftrag oder Karte: keine Erinnerung, die Abbuchung kommt mit dem Kontoauszug</span></div><div class="list" id="zahlen-auto">' + auto.map(zahlZeile).join('') + '</div></div>' : '') +
+        '<p class="s">Mitteilungen: 3 Tage vor der Fälligkeit und am Fälligkeitstag; überfällig erst, wenn der Kontoauszug den Tag abdeckt. Ab 15. Dezember eine Erinnerung für alles, was noch im Jahr bezahlt werden sollte.</p>';
+    }
+  };
+  APP.A['zahlen-bearbeiten'] = function (el) {
+    var x = L.zuZahlen(D).find(function (y) { return y.gruppe === el.dataset.g; }); if (!x) return;
+    var heute = L.heute();
+    APP.modal({
+      title: (x.lieferant || 'Rechnung') + ' · ' + L.eur(x.brutto),
+      body: '<p class="s" style="margin-top:0">Rechnung vom ' + L.datum(x.datum) + ' · bezahlt per <b>' + WEG[x.weg] + '</b>' + (x.ueberwiesen ? ' · überwiesen am ' + L.datum(x.ueberwiesen) : '') + '</p>' +
+        (x.weg === 'ueberweisung' ? '<label class="f">Zahlen bis<input class="in" type="date" id="zb-faellig" value="' + h(x.faellig || '') + '"></label>' +
+          '<p class="s">' + (x.faelligQuelle === 'rechnung' ? 'Laut Rechnung.' : x.faelligQuelle === 'hand' ? 'Von Hand eingetragen.' : 'Kein Zahlungsziel auf der Rechnung gelesen: Rechnungsdatum + 14 Tage.') + '</p>' +
+          '<label class="f">Überwiesen am<input class="in" type="date" id="zb-ueb" value="' + h(x.ueberwiesen || heute) + '"></label>' : '') +
+        '<div class="chips" style="margin-top:12px">' + (x.weg === 'ueberweisung'
+          ? '<button type="button" class="btn small ghost" data-act="zahlweg" data-k="' + h(x.key) + '" data-w="lastschrift">Wird automatisch abgebucht (' + h(x.lieferant) + ')</button>'
+          : '<button type="button" class="btn small ghost" data-act="zahlweg" data-k="' + h(x.key) + '" data-w="ueberweisung">Zahle ich selbst per Überweisung (' + h(x.lieferant) + ')</button>') +
+        '<button type="button" class="btn small ghost" data-act="beleg" data-g="' + h(x.gruppe) + '">Beleg öffnen</button></div>',
+      foot: '<button type="button" class="btn" data-act="schliessen">Abbrechen</button>' + (x.weg === 'ueberweisung' ? (x.ueberwiesen ? '<button type="button" class="btn" id="zb-zurueck">Doch nicht überwiesen</button>' : '') + '<button type="button" class="btn" id="zb-save">Fälligkeit speichern</button>' + (x.ueberwiesen ? '' : '<button type="button" class="btn pri" id="zb-bezahlt">Habe überwiesen</button>') : '')
+    });
+    var setz = function (patch, msg) {
+      return APP.upd('belege', { gruppe: x.gruppe }, patch).then(function () { APP.schliessen(); APP.ok(msg); APP.render(); }).catch(APP.fehler);
+    };
+    var b1 = document.getElementById('zb-save'); if (b1) b1.onclick = function () { var v = document.getElementById('zb-faellig').value || null; setz({ faellig_am: v }, v ? 'Zahlen bis ' + L.datum(v) + '.' : 'Fälligkeit wieder laut Rechnung.'); };
+    var b2 = document.getElementById('zb-bezahlt'); if (b2) b2.onclick = function () { var v = document.getElementById('zb-ueb').value || heute; setz({ ueberwiesen_am: v }, 'Vermerkt: überwiesen am ' + L.datum(v) + '. Keine Erinnerung mehr; die Abbuchung ordnet die App beim Kontoauszug zu.'); };
+    var b3 = document.getElementById('zb-zurueck'); if (b3) b3.onclick = function () { setz({ ueberwiesen_am: null }, 'Wieder offen.'); };
+  };
+  APP.A.zahlweg = function (el) {
+    var k = el.dataset.k, w = el.dataset.w; if (!k || !WEG[w]) return;
+    var alt = D.einst.zahlwege || {}, neu = Object.assign({}, alt); neu[k] = w;
+    APP.einstellung('zahlwege', neu).then(function () { APP.schliessen(); APP.ok(w === 'ueberweisung' ? 'Gemerkt: zahlst du selbst. Die App erinnert an die Fälligkeit.' : 'Gemerkt: wird abgebucht. Keine Zahlungserinnerung mehr für diesen Lieferanten.'); APP.render(); }).catch(APP.fehler);
+  };
 })();
