@@ -77,7 +77,9 @@
   function hinweisSetzen(key, status) { return APP.ins('hinweise', [{ key: key, status: status }], { upsert: 'key' }).then(function () { APP.render(); }).catch(APP.fehler); }
   /* „gibt es nicht“: Reisekosten-Liste bzw. Steuerreporting eines Jahres (Schlüssel reise:2026, kest:2025) */
   APP.A['hinweis-ok'] = function (el) {
-    var k = el.dataset.k; if (!/^(reise|kest):\d{4}$/.test(k || '')) return;
+    var k = el.dataset.k;
+    if (/^erwartet:[^:]{1,40}:\d{4}(-\d{1,2})?$/.test(k || '')) { APP.lauf(el, function () { return hinweisSetzen(k, 'keine').then(function () { APP.ok('Gut, die Meldung ist weg.'); APP.render(); }); }); return; }
+    if (!/^(reise|kest):\d{4}$/.test(k || '')) return;
     APP.lauf(el, function () { return hinweisSetzen(k, 'keine').then(function () { APP.ok(/^reise/.test(k) ? 'Gut: keine Reisekosten ' + k.slice(6) + '. Die Meldung ist weg.' : 'Gut: kein Steuerreporting ' + k.slice(5) + '. Die Meldung ist weg.'); }); });
   };
   APP.A['hinweis-zurueck'] = function (el) {

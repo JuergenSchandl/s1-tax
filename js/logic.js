@@ -1054,6 +1054,88 @@
     return out;
   };
 
+  /* ---------- Eingangsrechnungen: noch zu bezahlen, Rechnung erwartet ---------- */
+  /* Lieferant über das erste Wort erkennen (EasyPark / EasyPark Austria GmbH) */
+  L.lieferantKey = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').trim().split(' ')[0] || ''; };
+  /* Wie zahlt S1 einen Lieferanten? Aus dem Kontoauszug: N26 schreibt „Lastschriften“ (Lieferant zieht selbst ein),
+     „Business Mastercard …“ (Karte) oder „Belastungen“ (Überweisung). Von Hand festgelegt in einst.zahlwege. */
+  L.zahlwege = function (D) {
+    var v = {}, z = {}, out = {}, seen = {};
+    D.bank.forEach(function (k) { if (k.beleg_gruppe && L.n(k.betrag) < 0) v[k.beleg_gruppe] = k; });
+    D.belege.forEach(function (b) {
+      var k = v[b.gruppe]; if (!k || seen[b.gruppe] || b.storniert) return; seen[b.gruppe] = 1;
+      var typ = String(k.info || '').split(' · ')[0], w = /^lastschrift/i.test(typ) ? 'lastschrift' : /mastercard|maestro|visa|karte/i.test(typ) ? 'karte' : /^belastung/i.test(typ) ? 'ueberweisung' : null;
+      if (!w) return;
+      var key = L.lieferantKey(b.lieferant), x = z[key] = z[key] || {}; x[w] = (x[w] || 0) + 1;
+    });
+    Object.keys(z).forEach(function (key) { var x = z[key]; out[key] = Object.keys(x).sort(function (a, b) { return x[b] - x[a]; })[0]; });
+    var hand = (D.einst && D.einst.zahlwege) || {};
+    Object.keys(hand).forEach(function (key) { if (hand[key]) out[key] = hand[key]; });
+    return out;
+  };
+  /* Alle Eingangsrechnungen, die laut Kontoauszug noch nicht bezahlt sind.
+     weg: ueberweisung (Jürgen muss zahlen), lastschrift oder karte (wird abgebucht, keine Erinnerung).
+     faellig: von Hand > laut Rechnung (gelesen) > Rechnungsdatum + 14 Tage. */
+  L.zuZahlen = function (D) {
+    var v = L.verknuepft(D), wege = L.zahlwege(D), hand = (D.einst && D.einst.zahlwege) || {}, bis = L.bankBis(D), out = [];
+    L.gruppen(D.belege, function (b) { return L.zaehlt(b) && b.zahlung === 'bank' && !b.nr && b.quelle !== 'import'; }).forEach(function (g) {
+      if (v.gruppe[g.gruppe] || g.status === 'privat') return;
+      var f = g.rows[0], ki = (f.lesung && f.lesung.ki) || {}, za = ki.zahlungsart, key = L.lieferantKey(g.lieferant);
+      var weg = hand[key] || (za === 'karte' || (!za && f.quelle === 'scan') ? 'karte' : (ki.lastschrift === true || ki.lastschrift === 'true') ? 'lastschrift' : wege[key] || 'ueberweisung');
+      var vonHand = g.rows.map(function (r) { return r.faellig_am; }).filter(Boolean)[0];
+      var gelesen = /^\d{4}-\d{2}-\d{2}$/.test(ki.faellig_am || '') && (!g.datum || (ki.faellig_am >= g.datum && ki.faellig_am <= L.plusTage(g.datum, 120))) ? ki.faellig_am : null;
+      var faellig = vonHand || gelesen || (g.datum ? L.plusTage(g.datum, 14) : null);
+      var ueb = g.rows.map(function (r) { return r.ueberwiesen_am; }).filter(Boolean)[0] || null;
+      out.push({ g: g, gruppe: g.gruppe, lieferant: g.lieferant, brutto: L.r2(g.brutto - L.n(g.bar_anteil)), datum: g.datum, weg: weg, key: key,
+        faellig: faellig, faelligQuelle: vonHand ? 'hand' : gelesen ? 'rechnung' : 'standard', tage: faellig ? L.tageBis(faellig) : null,
+        ueberwiesen: ueb, zahlen: weg === 'ueberweisung' && !ueb,
+        /* überfällig erst, wenn der Kontoauszug den Fälligkeitstag abdeckt; vorher kann schon bezahlt sein */
+        ueberfaellig: weg === 'ueberweisung' && !ueb && !!faellig && !!bis && faellig <= bis && L.tageBis(faellig) < 0,
+        nichtGefunden: !!ueb && !!bis && L.plusTage(ueb, 5) <= bis });
+    });
+    out.sort(function (a, b) { return String(a.faellig || '9').localeCompare(String(b.faellig || '9')); });
+    return out;
+  };
+  /* Regelmäßige Lieferanten, deren Rechnung für einen Monat (oder ein Jahr) noch fehlt.
+     Monatlich: in den 3 Monaten davor je genau eine Rechnung (Buchungsmonat), bezahlt per Überweisung oder Lastschrift
+     (Kartenzahlungen tauchen ohnehin als Abbuchung ohne Beleg auf). Gemeldet ab dem 10. des Folgemonats.
+     Jährlich: Jahresrechnung (Miete, Versicherung, Jahresabo …) vor einem Jahr, seither keine; gemeldet ab dem 10. des Folgemonats. */
+  L.JAEHRLICH = /jahres|jährlich|jaehrlich|miete|versicherung|mitglied|lizenz|wartungsvertrag/i;
+  L.erwartet = function (D) {
+    var heute = L.heute(), hj = +heute.slice(0, 4), hm = +heute.slice(5, 7), hd = +heute.slice(8, 10), wege = L.zahlwege(D), per = {}, out = [];
+    var quittiert = function (k) { return !!(D.hinweise && D.hinweise[k]); };
+    L.gruppen(D.belege, function (b) { return !b.storniert && b.status !== 'privat' && !L.doppelVerdacht(b) && !L.fremdVerdacht(b) && b.lieferant; }).forEach(function (g) {
+      var key = L.lieferantKey(g.lieferant); if (!key) return;
+      var x = per[key] = per[key] || { key: key, name: g.lieferant, monate: {}, gruppen: [] };
+      var mk = g.jahr * 12 + g.monat - 1; (x.monate[mk] = x.monate[mk] || []).push(g); x.gruppen.push(g); x.name = g.lieferant;
+    });
+    var jetzt = hj * 12 + hm - 1;
+    Object.keys(per).forEach(function (key) {
+      var x = per[key], weg = wege[key];
+      var rechnung = x.gruppen.filter(function (g) { return g.zahlung === 'bank' && g.quelle !== 'scan'; }).length;
+      if (weg !== 'karte' && rechnung) [1, 2].forEach(function (zurueck) {
+        if (zurueck === 1 && hd < 10) return;
+        var m = jetzt - zurueck;
+        if (x.monate[m]) return;
+        for (var i = 1; i <= 3; i++) { var l = x.monate[m - i]; if (!l || l.length !== 1 || l[0].zahlung !== 'bank' || l[0].quelle === 'scan') return; }
+        var j = Math.floor(m / 12), mo = m % 12 + 1, k = 'erwartet:' + key + ':' + j + '-' + mo;
+        if (quittiert(k)) return;
+        var letzt = x.monate[m - 1][0];
+        out.push({ art: 'monat', key: key, ok: k, lieferant: x.name, jahr: j, monat: mo, betrag: letzt.brutto, weg: weg || null, titel: 'Rechnung ' + x.name + ' ' + L.MONATE[mo] + ' fehlt', text: 'Kommt sonst jeden Monat (zuletzt ' + L.eur(letzt.brutto) + '). Schon da? Hochladen. Diesmal keine? OK tippen.' });
+      });
+      x.gruppen.forEach(function (g) {
+        if (!g.datum || !L.JAEHRLICH.test((g.text || '') + ' ' + (g.lieferant || '')) || g.zahlung !== 'bank') return;
+        var gm = +g.datum.slice(0, 4) * 12 + +g.datum.slice(5, 7) - 1, m = gm + 12;
+        if (jetzt < m + 1 || (jetzt === m + 1 && hd < 10) || jetzt > m + 4) return;
+        if (x.gruppen.some(function (o) { return o.datum && o.datum > L.plusTage(g.datum, 180); })) return;
+        var j = Math.floor(m / 12), mo = m % 12 + 1, k = 'erwartet:' + key + ':' + j;
+        if (quittiert(k) || out.some(function (o) { return o.ok === k; })) return;
+        out.push({ art: 'jahr', key: key, ok: k, lieferant: x.name, jahr: j, monat: mo, betrag: g.brutto, weg: weg || null, titel: 'Jahresrechnung ' + x.name + ' ' + j + ' fehlt', text: 'Letztes Jahr kam sie am ' + L.datum(g.datum) + ' (' + L.eur(g.brutto) + ', ' + (g.text || '') + '). Schon da? Hochladen. Kommt keine mehr? OK tippen.' });
+      });
+    });
+    return out;
+  };
+
   /* ---------- Excel für CNC ---------- */
   /* Bewirtung: " · mit X (Anlass)" für Liste und Excel */
   L.bewirtungText = function (g) {
@@ -1402,8 +1484,25 @@
     var yk = j - 1;
     if (yk >= 2025 && !quittiert('kest:' + yk) && !((D.einst.unterlagen || []).some(function (u) { return u.jahr === yk && (u.kest || u.art === 'kest'); })))
       out.push({ prio: 3, ziel: 'paket:' + yk, ok: 'kest:' + yk, titel: 'Steuerreporting ' + yk + ' der Bank fehlt', text: 'Für den Verlustausgleich beim Depot. Kein Depot oder keine Aufstellung? Dann auf OK tippen.' });
+    /* Eingangsrechnungen: bald fällig, überfällig, Jahresende, Überweisung nicht gefunden, Rechnung erwartet */
+    var zz = L.zuZahlen(D);
+    zz.forEach(function (x) {
+      if (x.nichtGefunden) out.push({ prio: 2, ziel: 'zahlen', titel: 'Überweisung an ' + x.lieferant + ' nicht gefunden', text: 'Am ' + L.datum(x.ueberwiesen) + ' als überwiesen vermerkt, im Kontoauszug aber keine passende Abbuchung. Im Bankabgleich zuordnen.' });
+      if (!x.zahlen || x.tage === null) return;
+      if (x.ueberfaellig) out.push({ prio: 0, ziel: 'zahlen', titel: 'Bezahlen: ' + x.lieferant + ' ' + L.eur(x.brutto), text: 'seit ' + (-x.tage) + ' Tagen fällig, im Kontoauszug keine Zahlung' });
+      else if (x.tage >= 0 && x.tage <= 7) out.push({ prio: x.tage <= 3 ? 1 : 2, ziel: 'zahlen', titel: 'Bezahlen: ' + x.lieferant + ' ' + L.eur(x.brutto), text: (x.tage === 0 ? 'heute fällig' : 'fällig am ' + L.datum(x.faellig)) + (x.faelligQuelle === 'standard' ? ' (kein Zahlungsziel auf der Rechnung, 14 Tage angenommen)' : '') });
+    });
+    var je = L.jahresendeZahlen(D);
+    if (je.liste.length) out.push({ prio: 1, ziel: 'zahlen', titel: 'Vor Jahresende bezahlen: ' + je.liste.length + (je.liste.length === 1 ? ' Rechnung, ' : ' Rechnungen, ') + L.eur(je.summe), text: 'Bis 31.12. bezahlt, zählen sie noch für ' + je.jahr + '. ' + (je.bis ? 'Kontoauszug bis ' + L.datum(je.bis) + ', ' : '') + 'schon Bezahltes unter „Zu bezahlen“ vermerken.' });
+    L.erwartet(D).forEach(function (x) { out.push({ prio: 2, ziel: 'monat:' + x.jahr + '-' + x.monat, ok: x.ok, titel: x.titel, text: x.text }); });
     out.sort(function (a, b) { return a.prio - b.prio; });
     return out;
+  };
+  /* Ab 15. Dezember: Rechnungen des Jahres, die noch per Überweisung zu bezahlen sind (Ausgabe zählt im Jahr der Zahlung) */
+  L.jahresendeZahlen = function (D) {
+    var heute = L.heute(), j = +heute.slice(0, 4), liste = [];
+    if (+heute.slice(5, 7) === 12 && +heute.slice(8, 10) >= 15) liste = L.zuZahlen(D).filter(function (x) { return x.zahlen && x.datum && +x.datum.slice(0, 4) === j; });
+    return { jahr: j, liste: liste, summe: L.r2(liste.reduce(function (n, x) { return n + x.brutto; }, 0)), bis: L.bankBis(D) };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
