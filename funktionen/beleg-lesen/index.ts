@@ -64,6 +64,8 @@ Antworte NUR mit einem JSON-Objekt, ohne Erklärung davor oder danach, in genau 
   "waehrung": "ISO-Währung des Betrags auf dem Beleg, z. B. EUR",
   "fremdbetrag": "Bruttobetrag in Fremdwährung, wenn nicht EUR, sonst null",
   "zahlungsart": "karte, bar, ueberweisung oder null (wie bezahlt wurde)",
+  "lastschrift": "true, wenn der Betrag automatisch eingezogen wird oder schon bezahlt ist; false, wenn man selbst überweisen muss; null, wenn nicht erkennbar",
+  "faellig_am": "JJJJ-MM-TT, bis wann zu zahlen ist, oder null",
   "anzahlung": null,
   "dokumentart": "beleg oder behoerde",
   "behoerde": null,
@@ -100,6 +102,11 @@ ${Object.entries(KONTEN_HAEUFIG).map(([k, v]) => `  ${k} ${v}`).join("\n")}
   spanisch Tarjeta, Datáfono; französisch CB, Carte bancaire). "bar" bei Barzahlung (Bar, Barzahlung, gegeben, Rückgeld, Retour; Contanti,
   Efectivo, Espèces, Cash). "ueberweisung" bei Rechnungen, die per Überweisung, SEPA-Lastschrift, Einzug oder PayPal bezahlt werden oder
   online schon bezahlt sind. null, wenn auf dem Beleg nicht erkennbar.
+- lastschrift: true bei SEPA-Lastschrift, Einzug, Bankeinzug, Abbuchungsauftrag, „wird von Ihrem Konto abgebucht“, „wird Ihrer Kreditkarte
+  belastet“, „bereits bezahlt“, „paid“. false bei Rechnungen, die man selbst überweisen muss (Zahlungsziel, Zahlschein, „bitte überweisen Sie“,
+  „zahlbar bis“ mit Bankverbindung des Lieferanten). null, wenn nicht erkennbar oder bei Kassabons.
+- faellig_am: Fälligkeit laut Rechnung („zahlbar bis 15.12.2026“, „fällig am“, „Zahlungsziel 14 Tage“ → Rechnungsdatum + 14 Tage ausrechnen,
+  „sofort“ oder „prompt“ → Rechnungsdatum, „30 Tage netto“ → + 30 Tage). null, wenn nichts dazu auf dem Beleg steht oder schon bezahlt ist.
 - anzahlung: nur wenn auf dem Beleg eine Anzahlung oder Teilzahlung steht, die schon vorher bezahlt wurde (Anzahlung, a conto, bereits bezahlt,
   erhalten, Entrega a cuenta, A cuenta, Pagado a cuenta, Acconto, Caparra, Acompte, Deposit, Down payment):
   { "betrag": 0.00, "art": "bar", "karte", "ueberweisung" oder null }. Sonst null. "zahlungsart" gilt dann für den Rest.

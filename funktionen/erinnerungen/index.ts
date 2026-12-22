@@ -1,7 +1,8 @@
 // S1 Tax: Erinnerungen aufs Handy
 // Läuft alle 15 Minuten (Zeitplan in der Datenbank). Schickt jede Erinnerung nur einmal:
 // UVA und Steuertermine, überfällige Rechnungen, Rückfragen zwischen Jürgen und Dagmar,
-// geprüfte Monate, Garantie- und Abo-Enden, fehlender Kontoauszug.
+// geprüfte Monate, Garantie- und Abo-Enden, fehlender Kontoauszug,
+// Eingangsrechnungen zu bezahlen (auch zum Jahresende), fehlende regelmäßige Rechnungen, Abbuchungen ohne Beleg.
 // Legt am Monatsanfang die Entwürfe für IFMS und ÖGK an.
 // Die Schlüssel für die Mitteilungen erzeugt der Dienst beim ersten Lauf selbst.
 // Der Zeitplan weist sich mit einem Dienstschlüssel aus (push_keys.cron_key, Kopfzeile x-dienst);
@@ -134,6 +135,8 @@ Deno.serve(async (req) => {
     belege: await alle(sb, "belege"), bank: await alle(sb, "bank"), ausgang: await alle(sb, "ausgang"), kunden: await alle(sb, "kunden"),
     monate: await alle(sb, "monate"), fragen: await alle(sb, "fragen"), members: await alle(sb, "members"),
     // deno-lint-ignore no-explicit-any
+    hinweise: Object.fromEntries(((await alle(sb, "hinweise")) as any[]).map((x) => [x.key, x])),
+    // deno-lint-ignore no-explicit-any
     einst: Object.fromEntries(((await alle(sb, "einstellungen")) as any[]).map((x) => [x.key, x.value])),
   };
   // deno-lint-ignore no-explicit-any
@@ -205,6 +208,36 @@ Deno.serve(async (req) => {
   const vm = L.monatPlus(j, mo, -1);
   // deno-lint-ignore no-explicit-any
   if (d >= 3 && !(D.bank as any[]).some((b) => b.jahr === vm.jahr && b.monat === vm.monat)) await schick(`auszug|${vm.jahr}-${vm.monat}|${d >= 8 ? 2 : 1}`, ["j"], "Kontoauszug einlesen", `Der N26-Auszug für ${L.MONATE[vm.monat]} fehlt noch. Ohne ihn stimmt die UVA nicht.`, `bank/${vm.jahr}-${vm.monat}`);
+
+  // Eingangsrechnungen (nur mit der Rechenlogik der App):
+  // selbst zu überweisen: 3 Tage vorher und am Tag; überfällig wöchentlich, aber erst wenn der Kontoauszug den Tag abdeckt
+  if (logik === "app" && typeof L.zuZahlen === "function") {
+    for (const x of L.zuZahlen(D)) {
+      if (!x.zahlen || x.tage === null) continue;
+      if (x.tage === 3 || x.tage === 0) await schick(`zahlen|${x.gruppe}|${x.faellig}|${x.tage}`, ["j"], "Rechnung bezahlen", `${x.lieferant} ${L.eur(x.brutto)}: ${x.tage === 0 ? "heute fällig" : "fällig am " + L.datum(x.faellig)}.`, "zahlen");
+      else if (x.ueberfaellig && -x.tage % 7 === 1) await schick(`zahlen|${x.gruppe}|${x.faellig}|${x.tage}`, ["j"], "Rechnung überfällig", `${x.lieferant} ${L.eur(x.brutto)}: seit ${-x.tage} Tagen fällig, im Kontoauszug keine Zahlung.`, "zahlen");
+    }
+    // Jahresende: ab 15.12. einmal, am 28.12. noch einmal
+    const je = L.jahresendeZahlen(D);
+    if (je.liste.length) {
+      const text = `${je.liste.length === 1 ? "1 Rechnung" : je.liste.length + " Rechnungen"} (${L.eur(je.summe)}) laut Kontoauszug noch nicht bezahlt: ${je.liste.slice(0, 3).map((x: { lieferant: string }) => x.lieferant).join(", ")}${je.liste.length > 3 ? " …" : ""}. Bis 31.12. bezahlt, zählen sie noch für ${je.jahr}.`;
+      await schick(`jahresende|${je.jahr}|${d >= 28 ? 2 : 1}`, ["j"], "Vor Jahresende bezahlen", text, "zahlen");
+    }
+    // Rechnung erwartet (regelmäßige Lieferanten)
+    for (const x of L.erwartet(D)) await schick(`erwartet|${x.ok}`, ["j"], x.art === "jahr" ? "Jahresrechnung fehlt" : "Rechnung fehlt", `${x.lieferant}: ${x.art === "jahr" ? "Jahresrechnung " + x.jahr : L.MONATE[x.monat]} noch nicht hochgeladen.`, `monat/${x.jahr}-${x.monat}`);
+  }
+  // Abbuchungen ohne Beleg: am Tag nach dem Einlesen, dann wöchentlich
+  {
+    const heuteMs = Date.parse(tag + "T00:00:00Z");
+    // deno-lint-ignore no-explicit-any
+    const offen = (D.bank as any[]).filter((b) => b.art === "offen" && Number(b.betrag) < 0 && b.created_at && Date.parse(String(b.created_at).slice(0, 10) + "T00:00:00Z") < heuteMs);
+    if (offen.length) {
+      const wo = Math.floor((heuteMs / 86400000 + 3) / 7); // Wochennummer seit 1970 (Montag)
+      offen.sort((a, b) => String(a.datum).localeCompare(String(b.datum)));
+      const text = `${offen.slice(0, 3).map((b) => `${String(b.name).slice(0, 30)} ${L.eur(-Number(b.betrag))}`).join(", ")}${offen.length > 3 ? " …" : ""}. Beleg hochladen oder im Bankabgleich zuordnen.`;
+      await schick(`ohnebeleg|${wo}`, ["j"], offen.length === 1 ? "1 Abbuchung ohne Beleg" : `${offen.length} Abbuchungen ohne Beleg`, text, "bank");
+    }
+  }
 
   // Entwürfe am Monatsanfang (IFMS, ÖGK)
   let entwuerfe = 0;
