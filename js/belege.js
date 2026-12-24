@@ -11,7 +11,7 @@
     var mo = L.monat(D, j, m);
     var offen = D.belege.some(function (b) { return b.jahr === j && b.monat === m && !b.storniert && (!b.bestaetigt || b.status === 'unklar'); }) || D.bank.some(function (b) { return b.jahr === j && b.monat === m && b.art === 'offen'; });
     if (offen) return 'att';
-    if (mo && mo.abgeschlossen_am && mo.geprueft_am && !mo.nach_pruefung_geaendert) return 'ok';
+    if (mo && mo.abgeschlossen_am && mo.geprueft_am && !L.danachGeaendert(mo)) return 'ok';
     return '';
   }
   APP.monatStatus = monatStatus;
@@ -128,14 +128,16 @@
       var status = [];
       if (mo && mo.abgeschlossen_am) status.push('<span class="chip blue">Abgeschlossen ' + L.datum(mo.abgeschlossen_am.slice(0, 10)) + (mo.abgeschlossen_von && mo.abgeschlossen_von !== 'import' ? ' · ' + APP.name(mo.abgeschlossen_von) : '') + '</span>');
       else status.push('<span class="chip">Offen · Belegnummern beim Abschluss</span>');
-      if (mo && mo.geprueft_am) status.push('<span class="chip ' + (mo.nach_pruefung_geaendert ? 'warn' : 'ok') + '">Geprüft ' + L.datum(mo.geprueft_am.slice(0, 10)) + ' · ' + APP.name(mo.geprueft_von) + (mo.nach_pruefung_geaendert ? ' · danach geändert' : '') + '</span>');
+      if (mo && mo.geprueft_am) status.push(L.danachGeaendert(mo)
+        ? '<button type="button" class="chip warn" data-act="monat-aenderungen" data-j="' + j + '" data-m="' + m + '" title="Zeigt, was seit der Prüfung geändert wurde">Geprüft ' + L.datum(mo.geprueft_am.slice(0, 10)) + ' · ' + APP.name(mo.geprueft_von) + ' · danach geändert: was?</button>'
+        : '<span class="chip ok">Geprüft ' + L.datum(mo.geprueft_am.slice(0, 10)) + ' · ' + APP.name(mo.geprueft_von) + '</span>');
       var acts = '<button type="button" class="btn" data-act="monat-excel" data-j="' + j + '" data-m="' + m + '">' + APP.icon('excel', 16) + ' Excel für CNC</button>';
       acts += '<button type="button" class="btn" data-act="monat-vergleich" data-j="' + j + '" data-m="' + m + '" title="Monatsliste (eigene oder von der CNC) hochladen und Zeile für Zeile vergleichen">Mit Liste vergleichen</button>';
       var vg = (D.einst.vergleiche || {})[j + '-' + m];
       if (vg) { var vgt = APP.vergleichText(vg); status.push('<button type="button" class="chip ' + (vgt.probleme ? 'warn' : 'ok') + '" data-act="vergleich-zeigen" data-j="' + j + '" data-m="' + m + '">Vergleich: ' + h(vgt.text) + '</button>'); }
       var ohneNr = alle.some(function (g) { return !g.storniert && g.status !== 'privat' && !g.nr; });
       if (ich === 'j' && (ohneNr || !(mo && mo.abgeschlossen_am))) acts += '<button type="button" class="btn pri" data-act="monat-abschliessen" data-j="' + j + '" data-m="' + m + '">' + (mo && mo.abgeschlossen_am ? 'Nachträge nummerieren' : 'Monat abschließen') + '</button>';
-      acts += (mo && mo.geprueft_am && !mo.nach_pruefung_geaendert) ? '<button type="button" class="btn" data-act="monat-geprueft" data-j="' + j + '" data-m="' + m + '" data-aus="1">Prüfung zurücknehmen</button>' : '<button type="button" class="btn' + (ich === 'd' ? ' pri' : '') + '" data-act="monat-geprueft" data-j="' + j + '" data-m="' + m + '">' + APP.icon('check', 16) + ' Monat geprüft</button>';
+      acts += (mo && mo.geprueft_am && !L.danachGeaendert(mo)) ? '<button type="button" class="btn" data-act="monat-geprueft" data-j="' + j + '" data-m="' + m + '" data-aus="1">Prüfung zurücknehmen</button>' : '<button type="button" class="btn' + (ich === 'd' ? ' pri' : '') + '" data-act="monat-geprueft" data-j="' + j + '" data-m="' + m + '">' + APP.icon('check', 16) + ' Monat geprüft</button>';
       var chips = [['alle', 'Alle', alle.length], ['neu', 'Bitte prüfen', neu], ['unklar', 'Unklar', unklar], ['privat', 'Privat'], ['bar', 'Bar'], ['ohne', 'Ohne Datei'], ['storniert', 'Storniert']]
         .map(function (c) { return '<button type="button" class="chip" data-go="monat/' + j + '-' + m + '/' + c[0] + '" aria-pressed="' + (f === c[0]) + '">' + c[1] + (c[2] ? ' · ' + c[2] : '') + '</button>'; }).join('');
       return '<div class="top"><div><h1>' + L.MONATE[m] + ' ' + j + '</h1><div class="chips" style="margin-top:6px">' + status.join('') + '</div></div><div class="acts">' + APP.jahrWahl('monat', j, '-' + m) + acts + '</div></div>' +
@@ -975,6 +977,45 @@
       return APP.upd('fragen', { id: f.id }, { ausgeblendet: (f.ausgeblendet || []).concat([ich]) });
     }));
   }
+  /* Was wurde seit der Prüfung im Monat geändert? Aus dem Änderungsprotokoll (Belege und Bank, auch was den Monat verlassen hat) */
+  var FELD = { jahr: 'Jahr', monat: 'Monat', nr: 'Belegnummer', datum: 'Datum', lieferant: 'Lieferant', text: 'Text', zahlung: 'Zahlung', status: 'Status', datei: 'Datei', storniert: 'storniert', bestaetigt: 'bestätigt', konto: 'Konto', steuerart: 'Steuerart', steuersatz: 'Steuersatz', netto: 'netto', ust: 'USt', brutto: 'brutto', bar_anteil: 'davon bar', seiten: 'Seiten', rechnungsnr: 'Rechnungsnr.', art: 'Zuordnung', beleg_gruppe: 'Beleg', betrag: 'Betrag', notiz: 'Notiz', anlage: 'Anlage', bewirtung: 'Bewirtung', land: 'Land', lieferant_uid: 'UID' };
+  var TECHNISCH = ['updated_at', 'updated_by', 'created_at', 'created_by', 'lesung', 'volltext', 'faellig_am', 'ueberwiesen_am', 'id', 'gruppe'];
+  APP.monatAenderungen = function (liste, j, m) {
+    var im = function (x) { return x && +x.jahr === j && +x.monat === m; };
+    return liste.filter(function (x) { return (x.tabelle === 'belege' || x.tabelle === 'bank') && (im(x.alt) || im(x.neu)); }).map(function (x) {
+      var n = x.neu || x.alt || {}, was;
+      if (x.aktion === 'insert') was = 'neu' + (n.lieferant ? '' : ' hochgeladen');
+      else if (x.aktion === 'delete') was = 'gelöscht';
+      else if (im(x.alt) && !im(x.neu)) was = 'in ' + L.MONATE[x.neu.monat] + ' ' + x.neu.jahr + ' verschoben';
+      else if (!im(x.alt) && im(x.neu)) was = 'aus ' + L.MONATE[x.alt.monat] + ' ' + x.alt.jahr + ' hierher verschoben';
+      else {
+        var f = Object.keys(x.neu).filter(function (k) { return TECHNISCH.indexOf(k) < 0 && JSON.stringify(x.neu[k]) !== JSON.stringify(x.alt[k]); });
+        if (!f.length) return null;
+        was = f.map(function (k) { var sv = function (v) { return v === null || v === undefined || v === '' ? '–' : typeof v === 'object' ? '…' : String(v).slice(0, 40); }; return (FELD[k] || k) + ' ' + sv(x.alt[k]) + ' → ' + sv(x.neu[k]); }).join(', ');
+      }
+      var wer = x.tabelle === 'bank' ? 'Bank ' + (n.name || '') + (n.betrag !== undefined ? ' ' + L.eur(n.betrag) : '') : (n.lieferant || 'Beleg') + (n.brutto ? ' ' + L.eur(n.brutto) : '');
+      return { zeit: x.zeit, person: x.person, wer: wer, was: was, datensatz: x.datensatz };
+    }).filter(Boolean);
+  };
+  APP.A['monat-aenderungen'] = function (el) {
+    var j = +el.dataset.j, m = +el.dataset.m, mo = (D.monate || []).find(function (x) { return x.jahr === j && x.monat === m; });
+    if (!mo || !mo.geprueft_am) return;
+    APP.lauf(el, function () {
+      return APP.sb.from('protokoll').select('*').in('tabelle', ['belege', 'bank']).gt('zeit', mo.geprueft_am).order('zeit', { ascending: true }).limit(1000).then(function (r) {
+        if (r.error) throw r.error;
+        var liste = APP.monatAenderungen(r.data || [], j, m);
+        APP.modal({
+          title: 'Seit der Prüfung geändert · ' + L.MONATE[m] + ' ' + j,
+          body: '<p class="s" style="margin-top:0">Geprüft am ' + new Date(mo.geprueft_am).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }) + ' von ' + h(APP.name(mo.geprueft_von)) + '.</p>' +
+            (liste.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Zeit</th><th>Wer</th><th>Was</th><th>Änderung</th></tr></thead><tbody>' + liste.map(function (x) {
+              return '<tr><td class="num">' + new Date(x.zeit).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }) + '</td><td>' + h(APP.name(x.person) || 'System') + '</td><td>' + h(x.wer) + '</td><td class="s">' + h(x.was) + '</td></tr>';
+            }).join('') + '</tbody></table></div>' : '<p>Im Protokoll ist keine Änderung an Belegen oder Bankbuchungen dieses Monats.</p>') +
+            '<p class="s">Passt alles, den Monat einfach noch einmal als geprüft abhaken.</p>',
+          foot: '<button type="button" class="btn" data-act="schliessen">Schließen</button><button type="button" class="btn pri" data-act="monat-geprueft" data-j="' + j + '" data-m="' + m + '">Wieder als geprüft abhaken</button>'
+        });
+      });
+    });
+  };
   APP.A['frage-weg'] = function (el) {
     var f = D.fragen.find(function (x) { return x.id === el.dataset.id; });
     if (!f || !f.erledigt) return;
@@ -1027,6 +1068,7 @@
     APP.lauf(el, function () {
       var mo = L.monat(D, j, m);
       return (mo ? APP.upd('monate', { jahr: j, monat: m }, patch) : APP.ins('monate', [patch])).then(function () {
+        var dl = document.getElementById('dlg'); if (dl && dl.open) APP.schliessen();
         APP.ok(aus ? 'Prüfung zurückgenommen.' : L.MONATE[m] + ' als geprüft markiert.'); APP.fn('erinnerungen', {}, 'jetzt').catch(function () {}); APP.render();
       });
     });

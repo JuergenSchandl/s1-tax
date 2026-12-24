@@ -317,6 +317,9 @@
   L.doppelVerdacht = function (b) { return b.bestaetigt === false && !!(b.lesung && b.lesung.ki && b.lesung.ki.doppelt_gruppe); };
   /* Rechnung an jemand anderen (z. B. falsch hineingezogen): zählt erst, wenn sie bestätigt oder als S1 Secure markiert ist */
   L.fremdVerdacht = function (b) { var l = b.lesung; return b.bestaetigt === false && !!(l && l.ki && l.ki.an_s1 === false && !l.an_s1_ok); };
+  /* „Nach der Prüfung geändert“ zählt nur, wenn jemand anders als Jürgen geprüft hat (Kontrolle durch Dagmar).
+     Prüft Jürgen selbst, warnt nur die UVA-Selbstprüfung, wenn sich die Zahlen eines gemeldeten Monats ändern. */
+  L.danachGeaendert = function (mo) { return !!(mo && mo.geprueft_am && mo.nach_pruefung_geaendert && mo.geprueft_von && mo.geprueft_von !== 'j'); };
   L.zaehlt = function (b) { return !b.storniert && b.status !== 'privat' && !L.doppelVerdacht(b) && !L.fremdVerdacht(b); };
   L.belegNr = function (b) { return b && b.nr ? b.nr + '/' + String(b.jahr).slice(2) : ''; };
   L.gruppen = function (belege, filter) {
@@ -1470,7 +1473,7 @@
       if (y.jahr < 2027 && (!mo || !mo.abgeschlossen_am) && D.belege.some(function (b) { return b.jahr === y.jahr && b.monat === y.monat && !b.nr; }))
         out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + ' noch nicht abgeschlossen', text: 'Belegnummern werden beim Abschluss vergeben.' });
       if (y.jahr >= 2027 && (!mo || !mo.abgeschlossen_am)) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + ' abschließen', text: 'Belegnummern vergeben, Excel für CNC erstellen.' });
-      if (mo && mo.abgeschlossen_am && (!mo.geprueft_am || mo.nach_pruefung_geaendert)) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + (mo.nach_pruefung_geaendert ? ' nach der Prüfung geändert' : ' noch nicht geprüft'), text: 'Kontrolle durch Dagmar' });
+      if (mo && mo.abgeschlossen_am && (!mo.geprueft_am || L.danachGeaendert(mo))) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + (L.danachGeaendert(mo) ? ' nach Dagmars Prüfung geändert' : ' noch nicht geprüft'), text: L.danachGeaendert(mo) ? 'Noch einmal ansehen und abhaken.' : 'Kontrolle' });
     }
     if (!(D.einst.firma || {}).iban) out.push({ prio: 4, ziel: 'einstellungen', titel: 'IBAN für die Rechnungen fehlt', text: 'Einmal in den Einstellungen eintragen.' });
     /* Reisekosten-Liste und Steuerreporting für das Jahrespaket: erinnern, bis sie da sind oder Jürgen mit OK bestätigt, dass es keine gibt.
