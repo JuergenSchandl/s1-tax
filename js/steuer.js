@@ -150,9 +150,10 @@
         var gf = L.guthabenFrei(D); if (!gf.verrechnet.length && !gf.zahlungen) return '';
         return ' · seither verrechnet mit ' + gf.verrechnet.map(function (v) { return v.titel + ' ' + L.eur(v.betrag); }).join(', ') + (gf.zahlungen ? ', Zahlungen laut Kontoauszug ' + L.eur(gf.zahlungen) : '') + ' → <b>noch frei ' + L.eur(gf.frei) + '</b>';
       })() + '</div></div><div class="acts">' + APP.jahrWahl('steuer', j) + '<button type="button" class="btn" data-act="steuer-werte">Werte ändern</button></div></div>' +
-        '<div class="tiles"><div class="tile"><span class="k">Kontostand ' + L.datum(r.kontostand.stand) + '</span><span class="v">' + L.eur(r.kontostand.betrag) + '</span><span class="u">laut N26-Auszug und Buchungen</span></div>' +
+        '<div class="tiles"><button type="button" class="tile" data-act="kontostand-eintragen" style="text-align:left"><span class="k">Kontostand heute' + (r.heute.geschaetzt ? ' (geschätzt)' : '') + '</span><span class="v">' + L.eur(r.heute.betrag) + '</span><span class="u">' + (r.heute.basis.quelle === 'hand' ? 'eingetragen am ' + L.datum(r.heute.basis.datum) : 'laut Kontoauszug bis ' + L.datum(r.heute.basis.datum)) + (r.heute.geschaetzt ? ' ' + (r.heute.summe >= 0 ? '+ ' : '− ') + L.eur(Math.abs(r.heute.summe)) + ' seither bekannt' : '') + ' · antippen zum Eintragen</span></button>' +
         '<div class="tile"><span class="k">Rücklage für Steuern</span><span class="v">' + L.eur(r.summe) + '</span><span class="u">' + r.posten.length + ' offene Posten in den nächsten Wochen</span></div>' +
-        '<div class="tile dark"><span class="k">Frei verfügbar</span><span class="v">' + L.eur(r.frei) + '</span><span class="u">Kontostand minus Rücklage</span></div></div>' +
+        '<div class="tile dark"><span class="k">Frei verfügbar</span><span class="v">' + L.eur(r.frei) + '</span><span class="u">Kontostand heute minus Rücklage</span></div></div>' +
+        (r.heute.geschaetzt ? '<div class="note warn">Kontostand geschätzt: ' + (r.heute.basis.quelle === 'hand' ? 'von dir eingetragen am ' : 'Kontoauszug bis ') + L.datum(r.heute.basis.datum) + ' ' + L.eur(r.heute.basis.betrag) + r.heute.bewegungen.map(function (b) { return '<br>' + L.datum(b.datum) + ' ' + h(b.text) + ' ' + (b.betrag >= 0 ? '+' : '−') + ' ' + L.eur(Math.abs(b.betrag)); }).join('') + '<br>Nicht enthalten ist, was die App nicht kennt (z. B. Privatentnahmen, Zahlungen ohne Beleg). Genau wird es mit dem Kontostand aus der N26-App oder dem nächsten Kontoauszug.</div>' : '') +
         '<div class="cols"><div class="wide"><div class="card flat"><div class="head"><h2>Rücklage</h2><span class="s">Stand ' + L.datum(heute) + '</span></div><div class="list">' +
         (r.posten.length ? r.posten.map(function (p) { return '<div class="item"><div class="grow"><span class="t">' + h(p.titel) + '</span><span class="s">fällig ' + L.datum(p.datum) + (p.hinweis ? ' · ' + h(p.hinweis) : '') + '</span></div><span class="amt">' + L.eur(p.betrag) + '</span></div>'; }).join('') : '<div class="empty">Nichts offen.</div>') + '</div></div>' +
         postKarte() +
@@ -303,6 +304,27 @@
       }).join('') + '</div>' : '<div class="empty">Bescheide und Benachrichtigungen von Finanzamt und SVS einfach wie einen Beleg hochladen. Die App erkennt sie, legt sie hier ab und übernimmt Vorauszahlungen und Guthaben.</div>') + '</div>';
   }
   APP.A['post-alle'] = function () { S.allePost = true; APP.render(); };
+  APP.A['kontostand-eintragen'] = function () {
+    var kh = L.kontostandHeute(D), hand = D.einst.kontostand_aktuell || {};
+    APP.modal({
+      title: 'Kontostand eintragen',
+      body: '<p class="s" style="margin-top:0">Aktueller Kontostand aus der N26-App. Die App rechnet damit, bis ein neuerer Kontoauszug eingelesen ist.' + (kh.geschaetzt ? ' Geschätzt sind es gerade ' + L.eur(kh.betrag) + '.' : '') + '</p>' +
+        '<label class="f">Kontostand €<input class="in" id="ks-betrag" inputmode="decimal" value="' + h(hand.betrag !== undefined && hand.datum === L.heute() ? L.fmt(hand.betrag) : '') + '" placeholder="0,00"></label>' +
+        '<label class="f">Stand vom<input class="in" type="date" id="ks-datum" value="' + h(L.heute()) + '"></label>',
+      foot: '<button type="button" class="btn" data-act="schliessen">Abbrechen</button><button type="button" class="btn pri" id="ks-save">Speichern</button>'
+    });
+    document.getElementById('ks-save').onclick = function () {
+      var b = L.parse(document.getElementById('ks-betrag').value), d = document.getElementById('ks-datum').value;
+      if (!isFinite(b) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || d > L.heute()) { APP.toast('Bitte Betrag und ein Datum bis heute eintragen.', { bad: true }); return; }
+      var alt = L.kontostandHeute(D);
+      APP.einstellung('kontostand_aktuell', { betrag: L.r2(b), datum: d, am: new Date().toISOString(), von: APP.ich() }).then(function () {
+        APP.schliessen();
+        var diff = alt.geschaetzt && d === L.heute() ? L.r2(b - alt.betrag) : 0;
+        APP.ok('Kontostand ' + L.eur(b) + ' vom ' + L.datum(d) + ' gespeichert.' + (Math.abs(diff) >= 1 ? ' Die Schätzung lag um ' + L.eur(Math.abs(diff)) + (diff > 0 ? ' darunter' : ' darüber') + ' (Zahlungen, die die App nicht kannte).' : ''));
+        APP.render();
+      }).catch(APP.fehler);
+    };
+  };
   APP.A['steuer-werte'] = function () {
     var st = D.einst.steuer || {}, f = function (k, l, hint) { return '<label class="f">' + l + '<input class="in" name="' + k + '" value="' + h(st[k] === undefined || st[k] === null ? '' : (typeof st[k] === 'number' ? L.fmt(st[k]) : st[k])) + '">' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>'; };
     APP.modal({

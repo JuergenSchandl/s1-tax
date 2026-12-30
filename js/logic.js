@@ -519,8 +519,8 @@
       p.hinweis = (p.hinweis ? p.hinweis + ', ' : '') + 'abzüglich Guthaben am Abgabenkonto ' + L.eur(abz); p.betrag = L.r2(p.betrag - abz);
     });
     var summe = L.r2(posten.reduce(function (n, p) { return n + L.n(p.betrag); }, 0));
-    var k = L.kontostand(D);
-    return { posten: posten, summe: summe, kontostand: k, frei: L.r2(k.betrag - summe), guthaben: gf };
+    var kh = L.kontostandHeute(D);
+    return { posten: posten, summe: summe, kontostand: kh.auszug, heute: kh, frei: L.r2(kh.betrag - summe), guthaben: gf };
   };
   /* Wie viel vom eingetragenen Guthaben am Abgabenkonto ist heute noch frei?
      Guthaben laut FinanzOnline am Stand-Tag − Abgaben, die seither fällig wurden (UVA laut Meldung bzw. App, ESt-Vorauszahlung)
@@ -529,27 +529,49 @@
     var st = (D.einst && D.einst.steuer) || {}, start = L.n(st.abgabenkonto_guthaben), stand = st.abgabenkonto_stand || null, heute = L.heute();
     var out = { start: start, stand: stand, frei: start, verrechnet: [], zahlungen: 0 };
     if (!stand || !start) return out;
-    var rest = start, hj = +heute.slice(0, 4), hm = +heute.slice(5, 7), gesehen = {};
+    var ev = [], hj = +heute.slice(0, 4), hm = +heute.slice(5, 7), gesehen = {};
     for (var i = -6; i <= 0; i++) {
       var x = L.monatPlus(hj, hm, i), u = L.uva(D, x.jahr, x.monat);
       if (!u.faellig || u.faellig <= stand || u.faellig > heute || gesehen[u.faellig]) continue;
       gesehen[u.faellig] = 1;
-      var b = u.gemeldetBetrag !== null ? u.gemeldetBetrag : u.zahllast;
-      if (!b) continue;
-      rest -= b; out.verrechnet.push({ titel: 'UVA ' + L.MONATE[x.monat] + ' ' + x.jahr, betrag: L.r2(b), datum: u.faellig });
+      var bt = u.gemeldetBetrag !== null ? u.gemeldetBetrag : u.zahllast;
+      if (bt) ev.push({ datum: u.faellig, schuld: { titel: 'UVA ' + L.MONATE[x.monat] + ' ' + x.jahr, betrag: L.r2(bt), datum: u.faellig, art: 'uva', jahr: x.jahr, monat: x.monat } });
     }
     [hj - 1, hj].forEach(function (jj) {
       L.termine(D, jj).forEach(function (t) {
         if (t.art !== 'est' || t.datum <= stand || t.datum > heute) return;
-        rest -= L.n(t.betrag); out.verrechnet.push({ titel: t.titel, betrag: L.r2(t.betrag), datum: t.datum });
+        ev.push({ datum: t.datum, schuld: { titel: t.titel, betrag: L.r2(t.betrag), datum: t.datum, art: 'est', key: t.key } });
       });
     });
-    D.bank.forEach(function (k) {
-      if (!k.datum || k.datum <= stand || !/finanzamt/i.test(k.name || '')) return;
-      out.zahlungen = L.r2(out.zahlungen - L.n(k.betrag)); rest -= L.n(k.betrag);
+    D.bank.forEach(function (k) { if (k.datum && k.datum > stand && /finanzamt/i.test(k.name || '')) ev.push({ datum: k.datum, zahlung: -L.n(k.betrag) }); });
+    ev.sort(function (a, b) { return a.datum.localeCompare(b.datum); });
+    var rest = start;
+    ev.forEach(function (e) {
+      if (e.schuld) { e.schuld.genutzt = e.schuld.betrag > 0 ? L.r2(Math.min(Math.max(rest, 0), e.schuld.betrag)) : 0; rest -= e.schuld.betrag; out.verrechnet.push(e.schuld); }
+      else { rest += e.zahlung; out.zahlungen = L.r2(out.zahlungen + e.zahlung); }
     });
     out.frei = Math.max(0, L.r2(rest));
     return out;
+  };
+  /* Kontostand heute: letzter Kontoauszug oder der zuletzt eingetragene Stand (was neuer ist),
+     dazu bekannte Bewegungen seither: Zahlungseingänge (als eingegangen markiert), Überweisungen („Habe überwiesen“),
+     Finanzamt (bezahlt, abzüglich verrechnetem Guthaben), erledigte Termine, Karten- und Lastschrift-Belege. Diese sind geschätzt. */
+  L.kontostandHeute = function (D) {
+    var heute = L.heute(), k = L.kontostand(D), hand = D.einst.kontostand_aktuell || null;
+    var s = hand && hand.datum && hand.datum > k.stand && hand.datum <= heute ? { betrag: L.n(hand.betrag), datum: hand.datum, quelle: 'hand' } : { betrag: k.betrag, datum: k.stand, quelle: 'auszug' };
+    var ab = s.datum, bw = [], add = function (datum, text, betrag) { if (betrag && datum > ab && datum <= heute) bw.push({ datum: datum, text: text, betrag: L.r2(betrag) }); };
+    D.ausgang.forEach(function (a) { if (a.bezahlt_am && !a.storniert && !a.entwurf) add(a.bezahlt_am, 'Zahlungseingang ' + a.nr + ' ' + (a.kunde || ''), L.n(a.bezahlt_betrag || a.brutto)); });
+    var gf = L.guthabenFrei(D), genutzt = function (art, j, m, key) { var v = gf.verrechnet.find(function (x) { return x.art === art && (art === 'uva' ? x.jahr === j && x.monat === m : x.key === key); }); return v ? v.genutzt || 0 : 0; };
+    (D.monate || []).forEach(function (mo) { if (mo.uva_bezahlt_am && mo.uva_bezahlt) add(mo.uva_bezahlt_am, 'UVA ' + L.MONATE[mo.monat] + ' ' + mo.jahr + ' ans Finanzamt', -(L.n(mo.uva_bezahlt) - genutzt('uva', mo.jahr, mo.monat))); });
+    var te = D.einst.termine_erledigt || {};
+    Object.keys(te).forEach(function (key) { var t = te[key]; if (t && t.am && t.betrag) add(t.am, (key.split('|')[0] === 'est' ? 'Einkommensteuer-Vorauszahlung' : key.split('|')[0] === 'svs' ? 'SVS-Beiträge' : key), -(L.n(t.betrag) - (key.split('|')[0] === 'est' ? genutzt('est', 0, 0, key) : 0))); });
+    L.zuZahlen(D).forEach(function (x) {
+      if (x.ueberwiesen) add(x.ueberwiesen, 'Überweisung ' + x.lieferant, -x.brutto);
+      else if (x.weg !== 'ueberweisung' && x.datum) add(x.datum, (x.weg === 'karte' ? 'Karte ' : 'Lastschrift ') + x.lieferant, -x.brutto);
+    });
+    bw.sort(function (a, b) { return a.datum.localeCompare(b.datum); });
+    var summe = L.r2(bw.reduce(function (n, x) { return n + x.betrag; }, 0));
+    return { betrag: L.r2(s.betrag + summe), basis: s, bewegungen: bw, summe: summe, geschaetzt: bw.length > 0, auszug: k };
   };
 
   /* ---------- Jahresvorschau Einkommensteuer ---------- */
@@ -1504,6 +1526,11 @@
       if (y.jahr >= 2027 && (!mo || !mo.abgeschlossen_am)) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + ' abschließen', text: 'Belegnummern vergeben, Excel für CNC erstellen.' });
       if (mo && mo.abgeschlossen_am && (!mo.geprueft_am || L.danachGeaendert(mo))) out.push({ prio: 3, ziel: 'monat:' + y.jahr + '-' + y.monat, titel: L.MONATE[y.monat] + (L.danachGeaendert(mo) ? ' nach Dagmars Prüfung geändert' : ' noch nicht geprüft'), text: L.danachGeaendert(mo) ? 'Noch einmal ansehen und abhaken.' : 'Kontrolle' });
     }
+    /* Gegenprobe: Abgabenkonto und Kontostand mit der zweiten Quelle bestätigen, statt fortgeschriebenen Werten blind zu trauen */
+    var gfr = L.guthabenFrei(D);
+    if (gfr.verrechnet.length) out.push({ prio: 2, ziel: 'steuer', titel: 'Abgabenkonto nachsehen: Stand ' + L.datum(gfr.stand) + ' ist überholt', text: 'Seither fällig: ' + gfr.verrechnet.map(function (v) { return v.titel; }).join(', ') + '. Saldo aus FinanzOnline unter „Werte ändern“ eintragen; die App rechnet bis dahin mit ' + L.eur(gfr.frei) + ' Guthaben.' });
+    var kh = L.kontostandHeute(D), khAlt = L.tageBis(heute, kh.basis.datum);
+    if (khAlt > 14) out.push({ prio: 3, ziel: 'steuer', titel: 'Kontostand vom ' + L.datum(kh.basis.datum), text: 'Aktuellen Kontostand aus der N26-App eintragen (Steuern und Termine) oder den Kontoauszug einlesen' + (kh.geschaetzt ? '; bis dahin geschätzt ' + L.eur(kh.betrag) : '') + '.' });
     if (!(D.einst.firma || {}).iban) out.push({ prio: 4, ziel: 'einstellungen', titel: 'IBAN für die Rechnungen fehlt', text: 'Einmal in den Einstellungen eintragen.' });
     /* Reisekosten-Liste und Steuerreporting für das Jahrespaket: erinnern, bis sie da sind oder Jürgen mit OK bestätigt, dass es keine gibt.
        Reisekosten im Dezember und bis März für das Vorjahr; Steuerreporting (kommt von der Bank im Folgejahr) das ganze Jahr für das Vorjahr. */
