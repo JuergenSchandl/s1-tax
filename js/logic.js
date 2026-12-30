@@ -510,9 +510,9 @@
         posten.push({ titel: t.titel, betrag: t.betrag, datum: t.datum, art: t.art, hinweis: t.post ? 'laut ' + (t.post.quelle.titel || 'Schreiben') + (t.post.quelle.datum ? ' vom ' + L.datum(t.post.quelle.datum) : '') : t.geschaetzt || undefined });
       });
     });
-    var g = (D.einst.steuer || {}), guthaben = L.n(g.abgabenkonto_guthaben);
-    /* Guthaben am Abgabenkonto verrechnet das Finanzamt mit den nächsten fälligen Abgaben (UVA, ESt), der Reihe nach */
-    var rest = guthaben;
+    /* Guthaben am Abgabenkonto verrechnet das Finanzamt mit den nächsten fälligen Abgaben (UVA, ESt), der Reihe nach.
+       Was seit dem eingetragenen Stand schon fällig war, hat es bereits verbraucht (auch wenn die Abgabe als bezahlt vermerkt ist). */
+    var gf = L.guthabenFrei(D), rest = gf.frei;
     posten.filter(function (p) { return p.art === 'est' || p.art === 'uva'; }).sort(function (a, b) { return String(a.datum).localeCompare(String(b.datum)); }).forEach(function (p) {
       if (rest <= 0 || !(p.betrag > 0)) return;
       var abz = Math.min(rest, p.betrag); rest = L.r2(rest - abz);
@@ -520,7 +520,36 @@
     });
     var summe = L.r2(posten.reduce(function (n, p) { return n + L.n(p.betrag); }, 0));
     var k = L.kontostand(D);
-    return { posten: posten, summe: summe, kontostand: k, frei: L.r2(k.betrag - summe) };
+    return { posten: posten, summe: summe, kontostand: k, frei: L.r2(k.betrag - summe), guthaben: gf };
+  };
+  /* Wie viel vom eingetragenen Guthaben am Abgabenkonto ist heute noch frei?
+     Guthaben laut FinanzOnline am Stand-Tag − Abgaben, die seither fällig wurden (UVA laut Meldung bzw. App, ESt-Vorauszahlung)
+     + Zahlungen ans Finanzamt seither (laut Kontoauszug) − Rückzahlungen vom Finanzamt. Nie unter 0. */
+  L.guthabenFrei = function (D) {
+    var st = (D.einst && D.einst.steuer) || {}, start = L.n(st.abgabenkonto_guthaben), stand = st.abgabenkonto_stand || null, heute = L.heute();
+    var out = { start: start, stand: stand, frei: start, verrechnet: [], zahlungen: 0 };
+    if (!stand || !start) return out;
+    var rest = start, hj = +heute.slice(0, 4), hm = +heute.slice(5, 7), gesehen = {};
+    for (var i = -6; i <= 0; i++) {
+      var x = L.monatPlus(hj, hm, i), u = L.uva(D, x.jahr, x.monat);
+      if (!u.faellig || u.faellig <= stand || u.faellig > heute || gesehen[u.faellig]) continue;
+      gesehen[u.faellig] = 1;
+      var b = u.gemeldetBetrag !== null ? u.gemeldetBetrag : u.zahllast;
+      if (!b) continue;
+      rest -= b; out.verrechnet.push({ titel: 'UVA ' + L.MONATE[x.monat] + ' ' + x.jahr, betrag: L.r2(b), datum: u.faellig });
+    }
+    [hj - 1, hj].forEach(function (jj) {
+      L.termine(D, jj).forEach(function (t) {
+        if (t.art !== 'est' || t.datum <= stand || t.datum > heute) return;
+        rest -= L.n(t.betrag); out.verrechnet.push({ titel: t.titel, betrag: L.r2(t.betrag), datum: t.datum });
+      });
+    });
+    D.bank.forEach(function (k) {
+      if (!k.datum || k.datum <= stand || !/finanzamt/i.test(k.name || '')) return;
+      out.zahlungen = L.r2(out.zahlungen - L.n(k.betrag)); rest -= L.n(k.betrag);
+    });
+    out.frei = Math.max(0, L.r2(rest));
+    return out;
   };
 
   /* ---------- Jahresvorschau Einkommensteuer ---------- */
@@ -1460,7 +1489,7 @@
     L.termine(D, j).concat(L.termine(D, j + 1)).forEach(function (t) {
       if (t.art === 'uva' || t.erledigt) return;
       var d = L.tageBis(t.datum);
-      var gh = t.art === 'est' ? L.n((D.einst.steuer || {}).abgabenkonto_guthaben) : 0, betr = gh > 0 ? Math.max(0, t.betrag - gh) : t.betrag;
+      var gh = t.art === 'est' ? L.guthabenFrei(D).frei : 0, betr = gh > 0 ? Math.max(0, t.betrag - gh) : t.betrag;
       if (d >= -5 && d <= 10) out.push({ prio: d < 0 ? 0 : 2, ziel: 'steuer', titel: t.titel + ': ' + L.eur(betr) + (gh > 0 ? ' (nach Guthaben)' : ''), text: d < 0 ? 'seit ' + (-d) + ' Tagen fällig, keine Zahlung gefunden' : d === 0 ? 'heute fällig' : 'fällig am ' + L.datum(t.datum) });
     });
     D.belege.forEach(function (b) {
