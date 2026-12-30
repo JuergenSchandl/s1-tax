@@ -454,6 +454,45 @@
   L.bankBis = function (D) { var s = null; D.bank.forEach(function (b) { if (!s || b.datum > s) s = b.datum; }); return s; };
   L.ESTQ = [[2, 15], [5, 15], [8, 15], [11, 15]];
   L.SVSQ = [[2, 28], [5, 31], [8, 31], [11, 30]];
+  /* ---------- Ausblick: SVS und Einkommensteuer im nächsten Jahr ----------
+     SVS (§ 25a GSVG): vorläufige monatliche Beitragsgrundlage = endgültige Beitragsgrundlage des drittvorangegangenen Jahres / 12
+     × Aufwertungszahlen des Beitragsjahres und der beiden Jahre davor, mindestens MBG, höchstens HBG.
+     Werte: af = Produkt der drei Aufwertungszahlen (2026 laut WKO 1,181; 2027 = 1,046 × 1,073 × 1,063, noch nicht kundgemacht),
+     hbg = 35 × tägliche ASVG-Höchstbeitragsgrundlage, uv = Unfallversicherung je Monat (2027 = 12,95 × 1,046). */
+  L.SVW = {
+    2026: { af: 1.181, mbg: 551.10, hbg: 8085, uv: 12.95, amtlich: true },
+    2027: { af: Math.round(1.046 * 1.073 * 1.063 * 1000) / 1000, mbg: 551.10, hbg: 8645, uv: 13.55, amtlich: false }
+  };
+  L.SVS_SATZ = { pv: 0.185, kv: 0.068, sv: 0.0153 };
+  L.svsSchaetzung = function (st, jahr) {
+    st = st || {};
+    var w = L.SVW[jahr], bgl = L.n((st.svs_bgl || {})[jahr - 3]);
+    if (!w || !(bgl > 0)) return null;
+    var mon = Math.min(w.hbg, Math.max(w.mbg, Math.round(bgl / 12 * w.af * 100) / 100));
+    var q = 3 * mon, laufend = L.r2(L.r2(q * L.SVS_SATZ.pv) + L.r2(q * L.SVS_SATZ.kv) + L.r2(q * L.SVS_SATZ.sv) + 3 * w.uv);
+    var ausgleich = L.n((st.svs_ausgleich || {})[jahr]) || 0, aq = L.r2(ausgleich / 4);
+    return { jahr: jahr, basisJahr: jahr - 3, bgl: bgl, af: w.af, monat: mon, laufend: laufend, ausgleich: ausgleich, quartal: L.r2(laufend + aq), amtlich: w.amtlich,
+      text: 'berechnet: Beitragsgrundlage ' + (jahr - 3) + ' ' + L.eur(bgl) + ' × ' + String(w.af).replace('.', ',') + ' → ' + L.eur(mon) + ' im Monat' +
+        (aq ? (aq > 0 ? ' + Nachzahlung ' : ' − Gutschrift ') + L.eur(Math.abs(aq)) + ' je Quartal' : '') + (w.amtlich ? '' : ' (Werte ' + jahr + ' noch vorläufig)') + ', bis die Vorschreibung ' + jahr + ' kommt' };
+  };
+  /* ESt-Vorauszahlung (§ 45 EStG): Basis ist die zuletzt veranlagte Steuer, + 4 % wenn der Bescheid erstmals für das Folgejahr wirkt,
+     + 5 % für jedes weitere Jahr. Der Vorauszahlungsbescheid gilt „für … und Folgejahre“, also bis zum nächsten Bescheid.
+     Vorauszahlungen bis 300 € werden nicht festgesetzt. */
+  L.estVzNeu = function (est) { var v = Math.floor(L.n(est) * 1.04); return v > 300 ? v : 0; };
+  L.ausblick = function (D, jahr) {
+    var st = D.einst.steuer || {}, vj = jahr - 1;
+    var bescheidJahr = st.est_vz_bescheid ? +String(st.est_vz_bescheid).slice(0, 4) : null;
+    var vs = L.vorschau(D, vj), estVj = vs.jahr.est;
+    var vzJahr = L.n(st.est_vz_jahr), neu = L.estVzNeu(estVj);
+    var svs = L.svsSchaetzung(st, jahr), svsTermine = L.termine(D, jahr).filter(function (t) { return t.art === 'svs'; });
+    var svsSumme = L.r2(svsTermine.reduce(function (s, t) { return s + (L.n(t.betrag) || 0); }, 0));
+    return {
+      jahr: jahr, vorjahr: vj, bescheid: st.est_vz_bescheid || null, bescheidJahr: bescheidJahr,
+      vzJahr: vzJahr, vzQuartal: L.n(st.est_vz_quartal), estVorjahr: estVj, vzVorjahr: vs.jahr.vz, differenzVorjahr: vs.jahr.differenz, vorjahrMonate: vs.monate,
+      vzNeu: neu, vzNeuQuartal: L.r2(neu / 4), vzAenderung: L.r2(neu - vzJahr),
+      svs: svs, svsTermine: svsTermine, svsSumme: svsSumme
+    };
+  };
   L.bankNahe = function (D, iso, re, vor, nach) {
     return D.bank.find(function (b) { var t = L.tageBis(b.datum, iso); return b.betrag < 0 && re.test(b.name + ' ' + b.info) && t <= vor && -t <= nach; }) || null;
   };
@@ -485,11 +524,14 @@
       out.push({ datum: iso, art: 'est', key: 'est|' + iso, titel: 'Einkommensteuer-Vorauszahlung', betrag: z ? Math.abs(L.n(z.betrag)) : p ? p.betrag : vzq, post: p, erledigt: !!z || !!m, zahlung: z, manuell: m || null });
     });
     var sq = L.n(st.svs_quartal);
+    /* Quartalsbetrag eine Schätzung (kein Betrag aus einer Vorschreibung)? Dann geht die Rechnung nach § 25a GSVG vor, sobald die Basis eingetragen ist */
+    var sqGeschaetzt = !!(st.svs_quartal_hinweis && L.n(st.svs_quartal_hinweis.betrag) === sq), sch = sqGeschaetzt ? L.svsSchaetzung(st, jahr) : null;
     L.SVSQ.forEach(function (q) {
       var iso = jahr + '-' + L.p2(q[0]) + '-' + L.p2(q[1]);
       var z = L.bankNahe(D, iso, /sozialversicherung|\bsvs\b/i, 25, 30), m = man['svs|' + iso], p = L.postBetrag(D, /svs|sozialversicherung/i, iso);
-      var gs = !z && !p && st.svs_quartal_hinweis && L.n(st.svs_quartal_hinweis.betrag) === sq ? st.svs_quartal_hinweis.text : null;
-      out.push({ datum: iso, art: 'svs', key: 'svs|' + iso, titel: 'SVS-Beiträge', betrag: z ? Math.abs(L.n(z.betrag)) : p ? p.betrag : sq, post: p, geschaetzt: gs, erledigt: !!z || !!m, zahlung: z, manuell: m || null });
+      var gs = !z && !p && sqGeschaetzt ? (sch ? sch.text : st.svs_quartal_hinweis.text) : null;
+      var bt = z ? Math.abs(L.n(z.betrag)) : p ? p.betrag : sch ? sch.quartal : sq;
+      out.push({ datum: iso, art: 'svs', key: 'svs|' + iso, titel: 'SVS-Beiträge', betrag: bt, post: p, geschaetzt: gs, erledigt: !!z || !!m, zahlung: z, manuell: m || null });
     });
     out.sort(function (a, b) { return a.datum.localeCompare(b.datum); });
     return out.filter(function (t) { return t.datum.slice(0, 4) === String(jahr); });
