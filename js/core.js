@@ -6,7 +6,7 @@
   var CFG = window.S1_CONFIG || {};
   var L = window.L;
   var APP = window.APP = {
-    VERSION: '2026.12.30b',
+    VERSION: '2026.12.30c',
     CFG: CFG,
     sb: null,
     D: { belege: [], bank: [], ausgang: [], kunden: [], monate: [], einst: {}, fragen: [], hinweise: {}, members: [], reisen: [] },
@@ -385,9 +385,12 @@
     }
     return out + '</div>';
   };
+  /* Jahr für den Ausblick (SVS und ESt-Vorauszahlung): ab Oktober das nächste Jahr, sonst das laufende */
+  APP.ausblickJahr = function () { var h = L.heute(); return +h.slice(0, 4) + (+h.slice(5, 7) >= 10 ? 1 : 0); };
   APP.jahrWahl = function (view, j, sep) {
     var jahre = {}; jahre[j] = 1; jahre[+L.heute().slice(0, 4)] = 1;
     if (view === 'paket') jahre[+L.heute().slice(0, 4) - 1] = 1;
+    if (view === 'steuer') jahre[APP.ausblickJahr()] = 1;
     D.belege.forEach(function (b) { jahre[b.jahr] = 1; }); D.bank.forEach(function (b) { jahre[b.jahr] = 1; });
     return '<div class="seg" role="group" aria-label="Jahr">' + Object.keys(jahre).sort().map(function (y) {
       return '<button type="button" data-go="' + view + '/' + y + (sep || '') + '" aria-pressed="' + (+y === j) + '">' + y + '</button>';

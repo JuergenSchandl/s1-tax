@@ -158,7 +158,7 @@
         (r.posten.length ? r.posten.map(function (p) { return '<div class="item"><div class="grow"><span class="t">' + h(p.titel) + '</span><span class="s">fällig ' + L.datum(p.datum) + (p.hinweis ? ' · ' + h(p.hinweis) : '') + '</span></div><span class="amt">' + L.eur(p.betrag) + '</span></div>'; }).join('') : '<div class="empty">Nichts offen.</div>') + '</div></div>' +
         postKarte() +
         '<div class="card flat" style="margin-top:20px"><div class="head"><h2>Termine ' + j + '</h2></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Was</th><th class="r">Betrag</th><th>Status</th></tr></thead><tbody>' + tRows + '</tbody></table></div></div></div>' +
-        '<div class="narrow"><div class="card"><div class="head"><h2>Jahresvorschau ' + j + '</h2></div><div style="font-size:15px">' + ergebnis + ' bei der Einkommensteuer.</div>' + kestSatz +
+        '<div class="narrow">' + ausblickKarte(j) + '<div class="card"><div class="head"><h2>Jahresvorschau ' + j + '</h2></div><div style="font-size:15px">' + ergebnis + ' bei der Einkommensteuer.</div>' + kestSatz +
         '<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="r">bisher (' + v.monate + ' Mon.)</th><th class="r">aufs Jahr</th></tr></thead><tbody>' +
         zeile('Erlöse netto', b.erloese, y.erloese) + zeile('Ausgaben netto', -b.ausgaben, -y.ausgaben) + zeile('SVS-Beiträge', -b.svs, -y.svs) + (b.afa || y.afa ? zeile('Abschreibung Anlagen', -b.afa, -y.afa) : '') +
         (y.afaAuto ? zeile('Abschreibung Auto', -b.afaAuto, -y.afaAuto) : '') +
@@ -171,6 +171,30 @@
         '<div class="chips" style="margin-top:10px"><button type="button" class="btn small" data-go="paket/' + j + '">' + (y.reisekosten ? 'Reisekosten' : 'Reisekosten-Liste hochladen') + ' und Aktien im Jahrespaket</button></div></div></div></div>';
     }
   };
+  /* Ausblick auf das nächste Jahr: ESt-Vorauszahlung (gilt bis zum nächsten Bescheid) und SVS-Quartale */
+  function ausblickKarte(j) {
+    if (j !== APP.ausblickJahr() || j < +L.heute().slice(0, 4)) return '';
+    var a = L.ausblick(D, j), vj = a.vorjahr, teile = [];
+    var bescheidAlt = a.bescheidJahr !== null && a.bescheidJahr < j;
+    teile.push('<p style="margin-top:0"><b>Einkommensteuer-Vorauszahlung ' + j + ': ' + L.eur(a.vzJahr) + '</b> (4 × ' + L.eur(a.vzQuartal) + ')' +
+      (a.bescheid ? ' laut Vorauszahlungsbescheid vom ' + L.datum(a.bescheid) + (bescheidAlt ? '. Er gilt „für ' + a.bescheidJahr + ' und Folgejahre“, also auch ' + j + ', bis ein neuer Bescheid kommt.' : '.') : ' laut Steuerwerten.') + '</p>');
+    if (bescheidAlt || !a.bescheid) {
+      teile.push('<p>Mit dem Einkommensteuerbescheid ' + vj + ' setzt das Finanzamt sie neu fest: Steuer ' + vj + ' laut Jahresvorschau ≈ ' + L.eurRund(a.estVorjahr) + ' plus 4 % → ' +
+        (a.vzNeu > 0 ? '<b>voraussichtlich ' + L.eurRund(a.vzNeu) + ' im Jahr</b> (' + L.eurRund(a.vzNeuQuartal) + ' je Quartal)' : '<b>voraussichtlich keine Vorauszahlung mehr</b> (unter 300 € wird keine festgesetzt)') +
+        '. Was bis dahin zu viel bezahlt ist, schreibt es gut.' + (a.vzAenderung < -300 ? ' Nicht so lange warten: Antrag auf Herabsetzung für ' + j + ' ist bis 30.09.' + j + ' möglich, am besten über CNC.' : '') + '</p>');
+      teile.push('<p>Einkommensteuer ' + vj + ': ' + (a.differenzVorjahr < 0 ? 'voraussichtlich <b>' + L.eurRund(-a.differenzVorjahr) + ' zurück</b>' : 'voraussichtlich <b>' + L.eurRund(a.differenzVorjahr) + ' Nachzahlung</b>') + ' mit dem Bescheid' + (a.vorjahrMonate < 12 ? ' (hochgerechnet aus ' + a.vorjahrMonate + ' Monaten)' : '') + '.</p>');
+    }
+    var rows = a.svsTermine.map(function (t) {
+      var q = t.zahlung ? 'bezahlt' : t.post ? 'laut Vorschreibung' : a.svs && t.geschaetzt === a.svs.text ? 'berechnet' : t.geschaetzt ? 'geschätzt' : 'laut Steuerwerten';
+      return '<tr><td class="num">' + L.datum(t.datum) + '</td><td>' + q + '</td><td class="r num">' + L.fmt(t.betrag) + '</td></tr>';
+    }).join('');
+    teile.push('<p style="margin-bottom:4px"><b>SVS-Beiträge ' + j + ': ' + L.eur(a.svsSumme) + '</b></p><div class="tbl-wrap"><table class="tbl"><tbody>' + rows + '</tbody></table></div>');
+    var w = L.SVW[j];
+    if (a.svs) teile.push('<p class="s">Nach § 25a GSVG: endgültige Beitragsgrundlage ' + a.svs.basisJahr + ' ' + L.eur(a.svs.bgl) + ' ÷ 12 × ' + String(a.svs.af).replace('.', ',') + ' = vorläufige Beitragsgrundlage ' + L.eur(a.svs.monat) + ' im Monat. Davon Pensionsversicherung 18,5 %, Krankenversicherung 6,8 %, Selbständigenvorsorge 1,53 %, dazu Unfallversicherung ' + L.eur(w.uv) + ' im Monat' + (a.svs.ausgleich ? ' und ' + (a.svs.ausgleich > 0 ? 'Nachzahlung ' : 'Gutschrift ') + L.eur(Math.abs(a.svs.ausgleich)) + ' aus ' + (j - 2) + ', auf vier Quartale verteilt' : '') + '.' + (w.amtlich ? '' : ' Aufwertung, Höchstbeitragsgrundlage und Unfallversicherung ' + j + ' sind noch nicht amtlich kundgemacht.') + '</p>');
+    else if (w) teile.push('<div class="note">Geschätzt. Auf den Cent rechnet die App, wenn du unter „Werte ändern“ die endgültige SVS-Beitragsgrundlage ' + (j - 3) + ' einträgst (danach richtet sich ' + j + ').</div>');
+    teile.push('<p class="s" style="margin-bottom:0">Die Beitragsvorschreibung ' + j + ' der SVS (meist Ende Jänner) und neue Bescheide des Finanzamts ersetzen diese Werte, sobald du sie hochlädst.</p>');
+    return '<div class="card" style="margin-bottom:20px"><div class="head"><h2>Ausblick ' + j + '</h2><span class="s">Einkommensteuer und SVS</span></div>' + teile.join('') + '</div>';
+  }
   /* Steuertermin (ESt-Vorauszahlung, SVS) von Hand als erledigt eintragen, z. B. wenn der Kontoauszug noch fehlt */
   APP.A.termin = function (el) {
     var t = L.termine(D, +el.dataset.j).find(function (x) { return x.key === el.dataset.key; });
@@ -329,6 +353,11 @@
     var st = D.einst.steuer || {}, f = function (k, l, hint) { return '<label class="f">' + l + '<input class="in" name="' + k + '" value="' + h(st[k] === undefined || st[k] === null ? '' : (typeof st[k] === 'number' ? L.fmt(st[k]) : st[k])) + '">' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>'; };
     APP.modal({
       title: 'Steuerwerte', body: '<div class="grid g2" id="sw">' + f('stnr', 'Steuernummer') + f('est_vz_jahr', 'ESt-Vorauszahlung im Jahr €', 'laut letztem Bescheid') + f('est_vz_quartal', 'davon je Quartal €') + f('svs_quartal', 'SVS-Beitrag je Quartal €') +
+        (function () {
+          var y = APP.ausblickJahr(), bgl = (st.svs_bgl || {})[y - 3], aus = (st.svs_ausgleich || {})[y], wert = function (v) { return v === undefined || v === null ? '' : L.fmt(v); };
+          return '<label class="f">SVS: endgültige Beitragsgrundlage ' + (y - 3) + ' (Jahr) €<input class="in" name="svs_bgl_basis" value="' + h(wert(bgl)) + '"><span class="hint">für die SVS-Beiträge ' + y + ' (§ 25a GSVG). Steht auf dem SVS-Kontoauszug bzw. der Berichtigung ' + (y - 3) + '; sonst Einkünfte aus Gewerbebetrieb laut ESt-Bescheid ' + (y - 3) + ' plus die für ' + (y - 3) + ' vorgeschriebenen PV- und KV-Beiträge</span></label>' +
+            '<label class="f">SVS: Nachzahlung (+) / Gutschrift (−) ' + y + ' gesamt €<input class="in" name="svs_ausgleich_jahr" value="' + h(wert(aus)) + '"><span class="hint">aus der endgültigen Abrechnung von ' + (y - 2) + '; die App verteilt sie auf die vier Quartale</span></label>';
+        })() +
         f('abgabenkonto_guthaben', 'Guthaben am Abgabenkonto €') + '<label class="f">Stand des Abgabenkontos<input class="in" name="abgabenkonto_stand" value="' + h(L.datum(st.abgabenkonto_stand || '')) + '" placeholder="TT.MM.JJJJ"></label>' + f('weitere_einkuenfte', 'Weitere Einkünfte im Jahr €', 'z. B. Gehalt; für die Jahresvorschau') + f('pkw_privat', 'PKW-Privatanteil %', 'private Fahrten; wird für die Jahresvorschau zum Gewinn dazugerechnet') +
         f('pkw_kaufpreis', 'Auto: Kaufpreis brutto €', 'für die Abschreibung; zählt höchstens bis 40.000 €') + '<label class="f">Auto: Kaufdatum<input class="in" name="pkw_kaufdatum" value="' + h(L.datum(st.pkw_kaufdatum || '')) + '" placeholder="TT.MM.JJJJ"></label>' +
         f('pkw_nd', 'Auto: Nutzungsdauer Jahre', 'neu 8 Jahre; gebraucht 8 minus Alter, so wie CNC es ansetzt') +
@@ -340,6 +369,12 @@
   APP.A['steuer-speichern'] = function (el) {
     var v = APP.formDaten(document.getElementById('sw')), st = Object.assign({}, D.einst.steuer || {});
     ['est_vz_jahr', 'est_vz_quartal', 'svs_quartal', 'abgabenkonto_guthaben', 'weitere_einkuenfte', 'pkw_privat', 'pkw_kaufpreis', 'pkw_nd', 'pkw_afa_jahr', 'afa_vorjahre'].forEach(function (k) { var n = L.parse(v[k]); st[k] = isFinite(n) ? n : 0; });
+    (function () {
+      var y = APP.ausblickJahr(), b = L.parse(v.svs_bgl_basis), a = L.parse(v.svs_ausgleich_jahr);
+      st.svs_bgl = Object.assign({}, st.svs_bgl || {}); st.svs_ausgleich = Object.assign({}, st.svs_ausgleich || {});
+      if (isFinite(b) && b > 0) st.svs_bgl[y - 3] = L.r2(b); else delete st.svs_bgl[y - 3];
+      if (isFinite(a) && a !== 0) st.svs_ausgleich[y] = L.r2(a); else delete st.svs_ausgleich[y];
+    })();
     st.stnr = v.stnr; st.abgabenkonto_stand = L.isoAus(v.abgabenkonto_stand) || st.abgabenkonto_stand;
     st.pkw_kaufdatum = v.pkw_kaufdatum ? (L.isoAus(v.pkw_kaufdatum) || st.pkw_kaufdatum || null) : null;
     APP.lauf(el, function () { return APP.einstellung('steuer', st).then(function () { APP.schliessen(); APP.toast('Gespeichert.'); APP.render(); }); });
